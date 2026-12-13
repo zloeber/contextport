@@ -1,0 +1,3 @@
+-- Initial migration placeholder for ContextPort metadata.
+-- Future migrations will add repository, publication, capability, snapshot,
+-- analysis run, and audit event tables.
