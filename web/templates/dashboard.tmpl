@@ -1,0 +1,167 @@
+{{define "dashboard"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>ContextPort</title>
+    <link rel="icon" href="/static/favicon.svg" />
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body class="operator">
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="shell">
+      <aside class="rail">
+        <p class="wordmark">ContextPort</p>
+        <p class="tagline">Publish knowledge, not infrastructure.</p>
+        <p class="status {{if .GitHubOK}}status-ok{{else}}status-warn{{end}}">{{.GitHubStatus}}</p>
+        <dl class="rail-stats">
+          <div><dt>Repositories</dt><dd>{{len .Repos}}</dd></div>
+          <div><dt>Publications</dt><dd>{{len .Pubs}}</dd></div>
+        </dl>
+        {{if .LoopbackOpen}}<p class="rail-note">Loopback is open. Set CONTEXTPORT_OPERATOR_TOKEN before exposing this port.</p>{{end}}
+        {{if not .LoopbackOpen}}
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{.CSRF}}" />
+          <button type="submit" class="ghost">Sign out</button>
+        </form>
+        {{end}}
+        <p class="meta">Version {{.Version}}</p>
+      </aside>
+      <main id="main">
+        {{if .Error}}<p class="banner banner-error" role="alert">{{.Error}}</p>{{end}}
+        {{if .Notice}}<p class="banner banner-notice">{{.Notice}}</p>{{end}}
+        {{if .RevealURL}}
+        <section class="reveal" aria-label="New publication link">
+          <h2>Copy this link</h2>
+          <p>It is stored only as a hash. Reloading this page hides it.</p>
+          <code id="reveal-url">{{.RevealURL}}</code>
+          <button type="button" data-copy="{{.RevealURL}}">Copy link</button>
+        </section>
+        {{end}}
+
+        <div class="columns">
+          <section aria-labelledby="repos-heading">
+            <div class="section-head">
+              <h2 id="repos-heading">Repositories</h2>
+            </div>
+            <form class="card form-grid" method="post" action="/repos">
+              <input type="hidden" name="csrf" value="{{.CSRF}}" />
+              <h3>Add a repository</h3>
+              {{if .Demo}}<p class="hint">Demo mode serves <strong>contextport/handbook</strong> from the binary.</p>{{end}}
+              <label>Repository
+                <input name="repository" placeholder="contextport/handbook" required />
+              </label>
+              <label>Branch
+                <input name="branch" placeholder="main" />
+              </label>
+              <label>Allow
+                <input name="allow" placeholder="docs/**, README.md" />
+              </label>
+              <label>Deny
+                <input name="deny" value="{{.DefaultDeny}}" />
+              </label>
+              <button type="submit">Add repository</button>
+            </form>
+
+            {{if not .HasRepos}}<p class="empty">No repositories yet. The deny list hides common secret paths before a link is created.</p>{{end}}
+            {{range .Repos}}
+            <article class="card repo-card">
+              <header>
+                <h3>{{.Label}}</h3>
+                <p class="meta">{{.Branch}}{{if .Scanned}} · scanned {{.Scanned}}{{end}}</p>
+              </header>
+              <p class="rules"><span>Allow</span> {{if .Allow}}{{.Allow}}{{else}}everything else{{end}}</p>
+              <p class="rules"><span>Deny</span> {{if .Deny}}{{.Deny}}{{else}}nothing{{end}}</p>
+              {{if .Findings}}
+              <ul class="findings">
+                {{range .Findings}}
+                <li class="sev sev-{{.Severity}}"><strong>{{.Severity}}</strong> {{.Path}} <span>{{.Rule}}</span></li>
+                {{end}}
+              </ul>
+              {{end}}
+              <div class="row-actions">
+                <form method="post" action="/repos/{{.ID}}/scan">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+                  <button type="submit" class="secondary">Scan</button>
+                </form>
+                <form method="post" action="/repos/{{.ID}}/delete">
+                  <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+                  <button type="submit" class="danger">Remove</button>
+                </form>
+              </div>
+            </article>
+            {{end}}
+          </section>
+
+          <section aria-labelledby="pubs-heading">
+            <div class="section-head">
+              <h2 id="pubs-heading">Publications</h2>
+            </div>
+            {{if .HasRepos}}
+            <form class="card form-grid" method="post" action="/publications">
+              <input type="hidden" name="csrf" value="{{.CSRF}}" />
+              <h3>Create a link</h3>
+              <p class="hint">A secret scan runs first. High-risk files block the link.</p>
+              <label>Repository
+                <select name="repository_id">
+                  {{range .Repos}}<option value="{{.ID}}">{{.Label}} · {{.Branch}}</option>{{end}}
+                </select>
+              </label>
+              <label>Lifetime
+                <select name="ttl">
+                  <option value="1h">1 hour</option>
+                  <option value="8h">8 hours</option>
+                  <option value="24h" selected>24 hours</option>
+                  <option value="168h">7 days</option>
+                </select>
+              </label>
+              <button type="submit">Create link</button>
+            </form>
+            {{else}}
+            <p class="empty">Add a repository before creating a guest link.</p>
+            {{end}}
+            {{range .Pubs}}
+            <article class="card">
+              <header class="pub-head">
+                <h3>{{.Label}}</h3>
+                <span class="pill pill-{{.Status}}">{{.Status}}</span>
+              </header>
+              <p class="meta">Prefix {{.Prefix}} · until {{.Expires}}</p>
+              {{if eq .Status "active"}}
+              <form method="post" action="/publications/{{.ID}}/revoke">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+                <button type="submit" class="danger">Revoke</button>
+              </form>
+              {{end}}
+            </article>
+            {{end}}
+          </section>
+        </div>
+
+        <section class="activity" aria-labelledby="activity-heading">
+          <h2 id="activity-heading">Recent access</h2>
+          {{if not .Audit}}<p class="empty">Guest views show up here. Paths are recorded. Capability secrets are not.</p>{{end}}
+          {{if .Audit}}
+          <table>
+            <thead><tr><th>When</th><th>Link</th><th>Action</th><th>Path</th></tr></thead>
+            <tbody>
+              {{range .Audit}}
+              <tr>
+                <td>{{.When}}</td>
+                <td>{{if .Prefix}}{{.Prefix}}{{else}}—{{end}}</td>
+                <td>{{.Action}}</td>
+                <td>{{if .Path}}{{.Path}}{{else}}—{{end}}</td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+          {{end}}
+        </section>
+      </main>
+    </div>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
+{{end}}

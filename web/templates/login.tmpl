@@ -1,0 +1,30 @@
+{{define "login"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Sign in · ContextPort</title>
+    <link rel="icon" href="/static/favicon.svg" />
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body class="operator login-body">
+    <main class="login-card">
+      <p class="eyebrow">Operator</p>
+      <h1>ContextPort</h1>
+      <p class="lede">Publish knowledge, not infrastructure.</p>
+      {{if .Error}}<p class="banner banner-error" role="alert">{{.Error}}</p>{{end}}
+      <form method="post" action="/login">
+        <input type="hidden" name="csrf" value="{{.CSRF}}" />
+        <label>
+          Operator token
+          <input type="password" name="password" autocomplete="current-password" required />
+        </label>
+        <button type="submit">Enter</button>
+      </form>
+      <p class="meta">Version {{.Version}}</p>
+    </main>
+  </body>
+</html>
+{{end}}

@@ -29,3 +29,9 @@ Environment variables:
 - `CONTEXTPORT_DATABASE_PATH` (default: `./data/contextport.db`)
 - `CONTEXTPORT_LOG_LEVEL` (`debug|info|warn|error`)
 - `CONTEXTPORT_MAX_REQUEST_BYTES` (default: `1048576`)
+- `CONTEXTPORT_GITHUB_TOKEN` (GitHub token with read access to the repositories you publish)
+- `CONTEXTPORT_OPERATOR_TOKEN` (required when the listen address is not loopback)
+- `CONTEXTPORT_DEMO` (`true` serves the built-in `contextport/handbook` repository)
+- `CONTEXTPORT_SCAN_CONTENT` (default: `true`)
+
+`task dev:demo` sets `CONTEXTPORT_DEMO=1`.

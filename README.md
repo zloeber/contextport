@@ -8,21 +8,19 @@ ContextPort is a self-hosted knowledge publishing and access gateway for private
 - A separate external HTTP interface for published content.
 - Security-first publication controls and capability-based access (planned in phased delivery).
 
-## Current status (Phase 0 foundation)
+## Current status
 
-This repository now includes:
+The operator dashboard registers a repository, scans it, and creates a revocable read-only link. Guests open `/s/{capability}/` and browse the filtered tree. Path filtering, the GitHub client, and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See `docs/decisions/0003-reuse-gh-relay.md`.
 
-- A modular monolith Go codebase scaffold.
-- Environment-driven configuration with validation.
-- Structured logging (`log/slog`).
-- Initial HTTP server with health endpoints:
-  - `GET /healthz`
-  - `GET /readyz`
-  - `GET /api/v1/health`
-- Initial server-rendered dashboard shell at `GET /`.
-- Reproducible tooling with mise + Taskfile.
-- Unit and integration test foundations.
-- CI workflow for format/lint/test/vulnerability checks.
+Try it without a GitHub token:
+
+```bash
+task dev:demo
+```
+
+Then open <http://127.0.0.1:8080> and add `contextport/handbook`.
+
+With a real repository, set `CONTEXTPORT_GITHUB_TOKEN` and leave demo mode off. A non-loopback bind, including the container image, also requires `CONTEXTPORT_OPERATOR_TOKEN`.
 
 ## Quickstart
 

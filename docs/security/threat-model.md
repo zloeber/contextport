@@ -19,8 +19,12 @@
 
 - Security headers on all HTTP responses.
 - Request body size limiting.
-- Structured server logs without credential fields.
-- Localhost default bind address.
+- Structured server logs. Capability URLs are redacted to `/s/:token/...`.
+- Localhost default bind address. Non-loopback binds require `CONTEXTPORT_OPERATOR_TOKEN`.
+- Operator session cookie and CSRF token on management forms.
+- Capabilities stored as SHA-256 hashes, with expiry and revocation.
+- Server-side allow/deny filtering before tree listings and file reads.
+- Secret scanning blocks publication when a visible path is high risk.
 
 ## Pending mitigations (next phases)
 
