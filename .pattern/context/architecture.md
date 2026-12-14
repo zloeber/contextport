@@ -1,11 +1,13 @@
 ---
 title: Architecture
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Architecture
 
-ContextPort is one Go process. It serves an operator dashboard and a guest browser, and it stores publications in SQLite.
+ContextPort is one Go process. A person uses it to publish selected context from a private git repository as a URL that stays valid for 1 hour, 8 hours, 24 hours, or 7 days. An online AI that can issue HTTPS GET requests reads `/s/{capability}/api/tree` and `/api/blob`. The GitHub token never leaves this process. The guest link is reusable until expiry or revocation. It is not one-time.
+
+It serves an operator dashboard and a guest browser, and it stores publications in SQLite.
 
 ## Process
 

@@ -1,6 +1,6 @@
 ---
 title: Stack
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Stack
@@ -29,6 +29,8 @@ gh-relay remains a reference tree, not a Go dependency. Copied files build with 
 | govulncheck | `task check` and CI | installed by `task tools` |
 | pre-commit | local `gofmt -w` and `go test ./...` | `.pre-commit-config.yaml` |
 | Docker | optional image | `golang:1.26.12` build, `gcr.io/distroless/static-debian12` runtime, `CGO_ENABLED=0` |
+| GitHub Releases | `install.sh` downloads `contextport-{os}-{arch}` plus `SHA256SUMS` | linux/darwin, amd64/arm64, attached when semantic-release tags `main` or a `v*` tag is pushed |
+| GitHub Pages | README site | `.github/workflows/pages.yml`, source assembled into `site/` |
 
 ## Not in the binary
 

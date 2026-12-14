@@ -1,6 +1,6 @@
 ---
 title: Decisions
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Decisions
@@ -11,7 +11,7 @@ Source text is `docs/decisions/`. This file is the index agents should update wh
 
 **Status:** Accepted (ADR 0001)
 **Decision:** One Go binary, SQLite metadata, filesystem artifacts, package boundaries that can split later.
-**Current gap:** SQLite and the filesystem store are not opened. Only the single-binary part is true in code.
+**Current gap:** snapshots are not stored. SQLite is opened for repositories, hashed capabilities, and audit events.
 
 ## 2026-12-13 — gh-relay reference review
 
@@ -29,7 +29,7 @@ Source text is `docs/decisions/`. This file is the index agents should update wh
 ## 2026-12-13 — Publication slice
 
 **Status:** Accepted (ADR 0004)
-**Decision:** SQLite via `modernc.org/sqlite`. Capabilities are random, shown once, stored as SHA-256. High-severity scan findings block publication. Loopback may run without an operator token. Any other bind, including the container, requires one. Demo mode serves `contextport/handbook`. Merges to `main` cross-publish a multi-arch GHCR image and tag with go-semantic-release.
+**Decision:** SQLite via `modernc.org/sqlite`. Capabilities are random, shown once, stored as SHA-256. High-severity scan findings block publication. Loopback may run without an operator token. Any other bind, including the container, requires one. Demo mode serves `contextport/handbook`. Merges to `main` cross-publish a multi-arch GHCR image and tag with go-semantic-release. That tag also gets four release binaries and `SHA256SUMS`. Guest access is time-limited, not one-time.
 **Do not inherit blindly:** process-local expiry as the only access control, tunnel-by-default, a guest SPA as the operator dashboard, or writing nothing down when ContextPort needs snapshots and audit history.
 
 ## Template
