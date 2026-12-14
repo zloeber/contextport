@@ -20,6 +20,25 @@
           <div><dt>Repositories</dt><dd>{{len .Repos}}</dd></div>
           <div><dt>Publications</dt><dd>{{len .Pubs}}</dd></div>
         </dl>
+        {{if .TunnelEnabled}}
+        <section aria-labelledby="tunnel-heading">
+          <h2 id="tunnel-heading">Tunnel</h2>
+          <p class="meta">{{.TunnelMode}}</p>
+          {{if .TunnelOrigin}}<p class="meta">{{.TunnelOrigin}}</p>{{end}}
+          {{if .TunnelError}}<p class="banner banner-error" role="alert">{{.TunnelError}}</p>{{end}}
+          {{if .TunnelRunning}}
+          <form method="post" action="/tunnel/stop">
+            <input type="hidden" name="csrf" value="{{.CSRF}}" />
+            <button type="submit">Stop tunnel</button>
+          </form>
+          {{else}}
+          <form method="post" action="/tunnel/start">
+            <input type="hidden" name="csrf" value="{{.CSRF}}" />
+            <button type="submit">Start tunnel</button>
+          </form>
+          {{end}}
+        </section>
+        {{end}}
         {{if .LoopbackOpen}}<p class="rail-note">Loopback is open. Set CONTEXTPORT_OPERATOR_TOKEN before exposing this port.</p>{{end}}
         {{if not .LoopbackOpen}}
         <form method="post" action="/logout">

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/zloeber/contextport/internal/config"
 	"github.com/zloeber/contextport/internal/publish"
 	"github.com/zloeber/contextport/internal/secretscan"
 	"github.com/zloeber/contextport/internal/session"
@@ -47,20 +48,25 @@ type auditView struct {
 }
 
 type dashboardPage struct {
-	Version      string
-	CSRF         string
-	Demo         bool
-	GitHubStatus string
-	GitHubOK     bool
-	LoopbackOpen bool
-	Error        string
-	Notice       string
-	RevealURL    string
-	Repos        []repoView
-	Pubs         []pubView
-	Audit        []auditView
-	DefaultDeny  string
-	HasRepos     bool
+	Version       string
+	CSRF          string
+	Demo          bool
+	GitHubStatus  string
+	GitHubOK      bool
+	LoopbackOpen  bool
+	Error         string
+	Notice        string
+	RevealURL     string
+	Repos         []repoView
+	Pubs          []pubView
+	Audit         []auditView
+	DefaultDeny   string
+	HasRepos      bool
+	TunnelEnabled bool
+	TunnelMode    string
+	TunnelOrigin  string
+	TunnelError   string
+	TunnelRunning bool
 }
 
 type loginPage struct {
@@ -146,6 +152,14 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		page.Notice = flash.Text
 	}
 	page.GitHubStatus, page.GitHubOK = h.githubStatus(r.Context())
+	if h.tunnel != nil && h.cfg.Tunnel.Mode != config.TunnelOff {
+		st := h.tunnel.Status()
+		page.TunnelEnabled = true
+		page.TunnelMode = st.Mode
+		page.TunnelOrigin = st.Origin
+		page.TunnelError = st.Err
+		page.TunnelRunning = st.Running
+	}
 
 	repos, err := h.store.ListRepositories(r.Context())
 	if err != nil {
@@ -259,6 +273,26 @@ func (h *handler) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.redirect(w, r, "notice", "Publication revoked.")
+}
+
+func (h *handler) tunnelStart(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	st := h.tunnel.Start(r.Context())
+	if st.Err != "" {
+		h.redirect(w, r, "error", st.Err)
+		return
+	}
+	h.redirect(w, r, "notice", "Tunnel started.")
+}
+
+func (h *handler) tunnelStop(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	_ = h.tunnel.Stop()
+	h.redirect(w, r, "notice", "Tunnel stopped.")
 }
 
 func (h *handler) guardPost(w http.ResponseWriter, r *http.Request) (data session.Data, ok bool) {
