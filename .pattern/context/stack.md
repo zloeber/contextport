@@ -10,7 +10,7 @@ updated: 2026-12-13
 | Piece | Value |
 |-------|--------|
 | Module | `github.com/zloeber/contextport` |
-| Go | 1.26.0 (`go.mod`, `.mise.toml` installs 1.26.4) |
+| Go | 1.26.12 (`go.mod`, `.mise.toml`, `golang:1.26.12`) |
 | Dependencies | `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`) |
 | HTTP | `net/http` ServeMux |
 | HTML | `html/template` via `embed.FS` in `web/templates.go` |
@@ -28,7 +28,7 @@ gh-relay remains a reference tree, not a Go dependency. Copied files build with 
 | golangci-lint | errcheck, govet, staticcheck, ineffassign | `.golangci.yml`, 5m timeout |
 | govulncheck | `task check` and CI | installed by `task tools` |
 | pre-commit | local `gofmt -w` and `go test ./...` | `.pre-commit-config.yaml` |
-| Docker | optional image | `golang:1.26` build, `gcr.io/distroless/static-debian12` runtime, `CGO_ENABLED=0` |
+| Docker | optional image | `golang:1.26.12` build, `gcr.io/distroless/static-debian12` runtime, `CGO_ENABLED=0` |
 
 ## Not in the binary
 
