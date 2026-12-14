@@ -46,6 +46,72 @@ func TestInvalidLogLevel(t *testing.T) {
 	}
 }
 
+func TestTunnelDefaultsOff(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tunnel.Mode != TunnelOff || cfg.Tunnel.ListenAddr != "127.0.0.1:8081" {
+		t.Fatalf("tunnel = %#v", cfg.Tunnel)
+	}
+}
+
+func TestTunnelQuickRequiresDistinctLoopback(t *testing.T) {
+	t.Setenv("CONTEXTPORT_TUNNEL", "quick")
+	t.Setenv("CONTEXTPORT_TUNNEL_LISTEN", "127.0.0.1:8080")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected guest listen to differ from the main listen address")
+	}
+	t.Setenv("CONTEXTPORT_TUNNEL_LISTEN", "0.0.0.0:8081")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected loopback guest listen")
+	}
+	t.Setenv("CONTEXTPORT_TUNNEL_LISTEN", "127.0.0.1:8081")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tunnel.Mode != TunnelQuick {
+		t.Fatalf("mode = %s", cfg.Tunnel.Mode)
+	}
+}
+
+func TestTunnelNamedRequiresTokenAndHostname(t *testing.T) {
+	t.Setenv("CONTEXTPORT_TUNNEL", "named")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected missing token and hostname to fail")
+	}
+	t.Setenv("CONTEXTPORT_TUNNEL_TOKEN", "secret-token")
+	t.Setenv("CONTEXTPORT_TUNNEL_HOSTNAME", "https://tunnel.example.com/path")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected hostname with a scheme and path to fail")
+	}
+	t.Setenv("CONTEXTPORT_TUNNEL_HOSTNAME", "tunnel.example.com")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tunnel.Hostname != "tunnel.example.com" || cfg.Tunnel.Token != "secret-token" {
+		t.Fatalf("tunnel = %#v", cfg.Tunnel)
+	}
+}
+
+func TestTunnelModeRejectsEmpty(t *testing.T) {
+	t.Setenv("CONTEXTPORT_TUNNEL", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected empty tunnel mode to fail")
+	}
+}
+
+func TestTunnelOffIgnoresUnusedSettings(t *testing.T) {
+	t.Setenv("CONTEXTPORT_TUNNEL", "off")
+	t.Setenv("CONTEXTPORT_TUNNEL_HOSTNAME", "https://nope")
+	t.Setenv("CONTEXTPORT_TUNNEL_LISTEN", "0.0.0.0:1")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOperatorTokenRequiredOffLoopback(t *testing.T) {
 	t.Setenv("CONTEXTPORT_LISTEN_ADDR", "0.0.0.0:8080")
 	if _, err := Load(); err == nil {

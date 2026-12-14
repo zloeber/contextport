@@ -5,16 +5,33 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
+
+type TunnelMode string
+
+const (
+	TunnelOff   TunnelMode = "off"
+	TunnelQuick TunnelMode = "quick"
+	TunnelNamed TunnelMode = "named"
+)
+
+type TunnelConfig struct {
+	Mode       TunnelMode
+	Token      string
+	Hostname   string
+	ListenAddr string
+}
 
 type Config struct {
 	AppName       string
 	Server        ServerConfig
 	Storage       StorageConfig
 	Log           LogConfig
+	Tunnel        TunnelConfig
 	GitHubToken   string
 	OperatorToken string
 	Demo          bool
@@ -54,7 +71,11 @@ func Default() Config {
 			DataDir:      "./data",
 			DatabasePath: "./data/contextport.db",
 		},
-		Log:         LogConfig{Level: slog.LevelInfo},
+		Log: LogConfig{Level: slog.LevelInfo},
+		Tunnel: TunnelConfig{
+			Mode:       TunnelOff,
+			ListenAddr: "127.0.0.1:8081",
+		},
 		ScanContent: true,
 	}
 }
@@ -71,6 +92,10 @@ func Load() (Config, error) {
 	cfg.Storage.DatabasePath = getEnv("CONTEXTPORT_DATABASE_PATH", cfg.Storage.DatabasePath)
 	cfg.GitHubToken = getEnv("CONTEXTPORT_GITHUB_TOKEN", "")
 	cfg.OperatorToken = getEnv("CONTEXTPORT_OPERATOR_TOKEN", "")
+	cfg.Tunnel.Mode = TunnelMode(strings.ToLower(strings.TrimSpace(getEnv("CONTEXTPORT_TUNNEL", string(cfg.Tunnel.Mode)))))
+	cfg.Tunnel.Token = getEnv("CONTEXTPORT_TUNNEL_TOKEN", "")
+	cfg.Tunnel.Hostname = getEnv("CONTEXTPORT_TUNNEL_HOSTNAME", "")
+	cfg.Tunnel.ListenAddr = getEnv("CONTEXTPORT_TUNNEL_LISTEN", cfg.Tunnel.ListenAddr)
 
 	if lvl := getEnv("CONTEXTPORT_LOG_LEVEL", ""); lvl != "" {
 		parsed, err := parseLogLevel(lvl)
@@ -121,7 +146,45 @@ func (c Config) Validate() error {
 	if c.OperatorToken == "" && !c.Loopback() {
 		return fmt.Errorf("CONTEXTPORT_OPERATOR_TOKEN is required when listen address is not loopback")
 	}
+	switch c.Tunnel.Mode {
+	case TunnelOff:
+	case TunnelQuick, TunnelNamed:
+		if c.Tunnel.ListenAddr == "" || !loopbackAddr(c.Tunnel.ListenAddr) {
+			return fmt.Errorf("CONTEXTPORT_TUNNEL_LISTEN must be a loopback address")
+		}
+		if sameListen(c.Tunnel.ListenAddr, c.Server.ListenAddr) {
+			return fmt.Errorf("CONTEXTPORT_TUNNEL_LISTEN must differ from the main listen address")
+		}
+		if c.Tunnel.Mode == TunnelNamed {
+			if strings.TrimSpace(c.Tunnel.Token) == "" {
+				return fmt.Errorf("CONTEXTPORT_TUNNEL_TOKEN is required when tunnel mode is named")
+			}
+			if !validTunnelHostname(c.Tunnel.Hostname) {
+				return fmt.Errorf("CONTEXTPORT_TUNNEL_HOSTNAME must be a DNS name")
+			}
+		}
+	default:
+		return fmt.Errorf("invalid CONTEXTPORT_TUNNEL %q", c.Tunnel.Mode)
+	}
 	return nil
+}
+
+func sameListen(a, b string) bool {
+	ah, ap, aerr := net.SplitHostPort(a)
+	bh, bp, berr := net.SplitHostPort(b)
+	if aerr != nil || berr != nil {
+		return a == b
+	}
+	return strings.EqualFold(ah, bh) && ap == bp
+}
+
+var tunnelHostname = regexp.MustCompile(`^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$`)
+
+func validTunnelHostname(host string) bool {
+	if strings.Contains(host, "://") || strings.ContainsAny(host, "/:@ ") || net.ParseIP(host) != nil {
+		return false
+	}
+	return tunnelHostname.MatchString(host)
 }
 
 func loopbackAddr(addr string) bool {
