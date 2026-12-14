@@ -45,3 +45,20 @@ func TestInvalidLogLevel(t *testing.T) {
 		t.Fatal("expected error for invalid log level")
 	}
 }
+
+func TestOperatorTokenRequiredOffLoopback(t *testing.T) {
+	t.Setenv("CONTEXTPORT_LISTEN_ADDR", "0.0.0.0:8080")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error when operator token is missing")
+	}
+
+	t.Setenv("CONTEXTPORT_OPERATOR_TOKEN", "desk-token")
+	t.Setenv("CONTEXTPORT_DEMO", "yes")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Demo || cfg.OperatorToken != "desk-token" || cfg.Loopback() {
+		t.Fatalf("config = %#v", cfg)
+	}
+}

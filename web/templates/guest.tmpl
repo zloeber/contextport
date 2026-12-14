@@ -1,0 +1,36 @@
+{{define "guest"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>{{.Repo}} · ContextPort</title>
+    <link rel="icon" href="/static/favicon.svg" />
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body class="guest" data-api="{{.API}}">
+    <header class="guest-bar">
+      <p class="wordmark">ContextPort</p>
+      <div>
+        <h1>{{.Repo}}</h1>
+        <p>{{.Branch}} · read only · until {{.Expires}}</p>
+      </div>
+    </header>
+    <div class="guest-shell">
+      <nav class="tree-pane" aria-label="Files">
+        <p class="pane-label">Files</p>
+        <div id="tree"></div>
+        <p class="pane-label">History</p>
+        <ol id="commits"></ol>
+      </nav>
+      <article class="viewer">
+        <p id="current-path" class="current-path">Select a file</p>
+        <div id="code" class="code"></div>
+      </article>
+    </div>
+    <noscript><p class="banner banner-error">This file browser needs the script served by this ContextPort.</p></noscript>
+    <script src="/static/guest.js"></script>
+  </body>
+</html>
+{{end}}

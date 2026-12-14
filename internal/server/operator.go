@@ -1,0 +1,365 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/zloeber/contextport/internal/publish"
+	"github.com/zloeber/contextport/internal/secretscan"
+	"github.com/zloeber/contextport/internal/session"
+	"github.com/zloeber/contextport/internal/store"
+)
+
+type findingView struct {
+	Severity string
+	Path     string
+	Rule     string
+	Kind     string
+}
+
+type repoView struct {
+	ID       string
+	Label    string
+	Branch   string
+	Allow    string
+	Deny     string
+	Scanned  string
+	Findings []findingView
+	High     int
+}
+
+type pubView struct {
+	ID      string
+	Label   string
+	Prefix  string
+	Expires string
+	Status  string
+}
+
+type auditView struct {
+	When   string
+	Action string
+	Path   string
+	Prefix string
+	Remote string
+}
+
+type dashboardPage struct {
+	Version      string
+	CSRF         string
+	Demo         bool
+	GitHubStatus string
+	GitHubOK     bool
+	LoopbackOpen bool
+	Error        string
+	Notice       string
+	RevealURL    string
+	Repos        []repoView
+	Pubs         []pubView
+	Audit        []auditView
+	DefaultDeny  string
+	HasRepos     bool
+}
+
+type loginPage struct {
+	Version string
+	CSRF    string
+	Error   string
+}
+
+func (h *handler) loginGet(w http.ResponseWriter, r *http.Request) {
+	if h.openOperator() {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	data, ok := h.issueSession(w, r, false)
+	if !ok {
+		http.Error(w, "session unavailable", http.StatusInternalServerError)
+		return
+	}
+	h.render(w, "login", loginPage{Version: h.version, CSRF: data.CSRF})
+}
+
+func (h *handler) loginPost(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	data, ok := h.currentSession(r)
+	if !ok || !h.csrfOK(data, r.FormValue("csrf")) || !h.tokenOK(r.FormValue("password")) {
+		fresh, issued := h.issueSession(w, r, false)
+		if !issued {
+			http.Error(w, "session unavailable", http.StatusInternalServerError)
+			return
+		}
+		h.render(w, "login", loginPage{Version: h.version, CSRF: fresh.CSRF, Error: "Sign in failed."})
+		return
+	}
+	if _, issued := h.issueSession(w, r, true); !issued {
+		http.Error(w, "session unavailable", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	data, ok := h.currentSession(r)
+	if !ok || !h.csrfOK(data, r.FormValue("csrf")) {
+		http.Error(w, "form expired", http.StatusBadRequest)
+		return
+	}
+	http.SetCookie(w, h.sessionCookie(r, "", -1))
+	if h.openOperator() {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	data, ok := h.ensureSession(w, r)
+	if !h.requireOperator(w, r, data, ok) {
+		return
+	}
+	if h.store == nil || h.hub == nil {
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	flash := h.consumeFlash(w, r)
+	page := dashboardPage{
+		Version:      h.version,
+		CSRF:         data.CSRF,
+		Demo:         h.cfg.Demo,
+		LoopbackOpen: h.openOperator(),
+		DefaultDeny:  publish.DefaultDeny,
+		RevealURL:    h.consumeReveal(w, r),
+	}
+	if flash.Level == "error" {
+		page.Error = flash.Text
+	} else {
+		page.Notice = flash.Text
+	}
+	page.GitHubStatus, page.GitHubOK = h.githubStatus(r.Context())
+
+	repos, err := h.store.ListRepositories(r.Context())
+	if err != nil {
+		http.Error(w, "could not load repositories", http.StatusInternalServerError)
+		return
+	}
+	pubs, err := h.store.ListPublications(r.Context())
+	if err != nil {
+		http.Error(w, "could not load publications", http.StatusInternalServerError)
+		return
+	}
+	events, err := h.store.ListAudit(r.Context(), 8)
+	if err != nil {
+		http.Error(w, "could not load activity", http.StatusInternalServerError)
+		return
+	}
+	now := time.Now()
+	for _, repo := range repos {
+		page.Repos = append(page.Repos, toRepoView(repo))
+	}
+	for _, pub := range pubs {
+		page.Pubs = append(page.Pubs, toPubView(pub, now))
+	}
+	for _, event := range events {
+		page.Audit = append(page.Audit, auditView{
+			When:   event.CreatedAt.Format("02 Jan 15:04 UTC"),
+			Action: event.Action,
+			Path:   event.Path,
+			Prefix: event.TokenPrefix,
+			Remote: event.RemoteAddr,
+		})
+	}
+	page.HasRepos = len(page.Repos) > 0
+	h.render(w, "dashboard", page)
+}
+
+func (h *handler) createRepo(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	repo, err := h.hub.AddRepository(r.Context(), r.FormValue("repository"), r.FormValue("branch"), r.FormValue("allow"), r.FormValue("deny"))
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.redirect(w, r, "notice", "Added "+repo.Owner+"/"+repo.Name+".")
+}
+
+func (h *handler) scanRepo(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	findings, err := h.hub.Scan(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	high := 0
+	for _, finding := range findings {
+		if finding.Severity == secretscan.SeverityHigh {
+			high++
+		}
+	}
+	if high > 0 {
+		h.redirect(w, r, "error", "Scan found high-risk files. Adjust the deny rules before creating a link.")
+		return
+	}
+	h.redirect(w, r, "notice", "Scan finished with no high-risk files.")
+}
+
+func (h *handler) deleteRepo(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	if err := h.store.DeleteRepository(r.Context(), r.PathValue("id")); err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.redirect(w, r, "notice", "Repository removed.")
+}
+
+func (h *handler) createPublication(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	ttl, err := time.ParseDuration(r.FormValue("ttl"))
+	if err != nil || !allowedTTL(ttl) {
+		h.redirect(w, r, "error", "Choose a lifetime of 1 hour, 8 hours, 24 hours, or 7 days.")
+		return
+	}
+	raw, _, err := h.hub.Publish(r.Context(), r.FormValue("repository_id"), ttl)
+	var blocked *publish.SecretBlockError
+	if errors.As(err, &blocked) {
+		h.redirect(w, r, "error", "Publication blocked. The scan found high-risk files in the visible tree.")
+		return
+	}
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.setReveal(w, r, raw)
+	h.redirect(w, r, "notice", "Link created. Copy it now. It will not be shown again.")
+}
+
+func (h *handler) revoke(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	if err := h.store.RevokePublication(r.Context(), r.PathValue("id"), time.Now()); err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.redirect(w, r, "notice", "Publication revoked.")
+}
+
+func (h *handler) guardPost(w http.ResponseWriter, r *http.Request) (data session.Data, ok bool) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return session.Data{}, false
+	}
+	data, ok = h.currentSession(r)
+	if !h.requireOperator(w, r, data, ok) {
+		return session.Data{}, false
+	}
+	if !h.csrfOK(data, r.FormValue("csrf")) {
+		h.redirect(w, r, "error", "The form expired. Try again.")
+		return session.Data{}, false
+	}
+	return data, true
+}
+
+func (h *handler) githubStatus(ctx context.Context) (string, bool) {
+	if h.cfg.Demo {
+		return "Demo handbook", true
+	}
+	if h.cfg.GitHubToken == "" {
+		return "GitHub token not set", false
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if err := h.hub.Ping(pingCtx); err != nil {
+		return cleanError(err), false
+	}
+	return "GitHub connected", true
+}
+
+func (h *handler) render(w http.ResponseWriter, name string, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := h.tmpl.ExecuteTemplate(w, name, data); err != nil {
+		h.logger.Error("template render failed", "error", err, "template", name)
+		http.Error(w, "template render failed", http.StatusInternalServerError)
+	}
+}
+
+func toRepoView(repo store.Repository) repoView {
+	view := repoView{
+		ID:     repo.ID,
+		Label:  repo.Owner + "/" + repo.Name,
+		Branch: repo.Branch,
+		Allow:  repo.Allow,
+		Deny:   repo.Deny,
+	}
+	if repo.ScannedAt != nil {
+		view.Scanned = repo.ScannedAt.Format("02 Jan 15:04 UTC")
+	}
+	for _, finding := range repo.Findings {
+		severity := "medium"
+		if finding.Severity == secretscan.SeverityHigh {
+			severity = "high"
+			view.High++
+		}
+		view.Findings = append(view.Findings, findingView{
+			Severity: severity,
+			Path:     finding.Path,
+			Rule:     finding.Rule,
+			Kind:     string(finding.Type),
+		})
+	}
+	return view
+}
+
+func toPubView(pub store.Publication, now time.Time) pubView {
+	return pubView{
+		ID:      pub.ID,
+		Label:   pub.Owner + "/" + pub.Name,
+		Prefix:  pub.TokenPrefix,
+		Expires: pub.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
+		Status:  pub.Status(now),
+	}
+}
+
+func allowedTTL(ttl time.Duration) bool {
+	switch ttl {
+	case time.Hour, 8 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour:
+		return true
+	default:
+		return false
+	}
+}
+
+func cleanError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, store.ErrConflict) {
+		return "That repository and branch is already registered."
+	}
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, publish.ErrNotFound) {
+		return "That record was not found."
+	}
+	text := err.Error()
+	if len(text) > 240 {
+		text = text[:240]
+	}
+	return text
+}

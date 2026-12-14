@@ -22,7 +22,11 @@ func main() {
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.Log.Level}))
 
-	a := app.New(cfg, logger, version)
+	a, err := app.New(cfg, logger, version)
+	if err != nil {
+		slog.Error("failed to start application", "error", err)
+		os.Exit(1)
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

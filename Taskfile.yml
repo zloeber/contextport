@@ -16,11 +16,25 @@ tasks:
     cmds:
       - go run ./cmd/contextport
 
+  dev:demo:
+    desc: Run with the built-in handbook and no GitHub token
+    cmds:
+      - CONTEXTPORT_DEMO=1 go run ./cmd/contextport
+
   build:
     desc: Build the contextport binary
     cmds:
       - mkdir -p bin
-      - go build -o ./bin/contextport ./cmd/contextport
+      - go build -trimpath -ldflags "-s -w -X main.version=dev" -o ./bin/contextport ./cmd/contextport
+
+  build:all:
+    desc: Build linux and darwin binaries for amd64 and arm64
+    cmds:
+      - mkdir -p dist
+      - CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=dev" -o dist/contextport-linux-amd64 ./cmd/contextport
+      - CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=dev" -o dist/contextport-linux-arm64 ./cmd/contextport
+      - CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=dev" -o dist/contextport-darwin-amd64 ./cmd/contextport
+      - CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=dev" -o dist/contextport-darwin-arm64 ./cmd/contextport
 
   test:
     desc: Run all tests

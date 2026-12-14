@@ -1,7 +1,9 @@
 # ADR 0002: gh-relay Reference Review and Selective Reuse
 
-- Status: Accepted
+- Status: Partially superseded by ADR 0003
 - Date: 2026-12-13
+
+The findings below still apply. The decision to implement ContextPort independently, and to avoid using gh-relay source, is superseded by ADR 0003.
 
 ## Context
 
