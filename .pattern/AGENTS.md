@@ -1,6 +1,6 @@
 # ContextPort agents
 
-ContextPort is a self-hosted knowledge publishing gateway. One Go binary serves an operator dashboard and a read-only guest browser at `/s/{capability}/`.
+ContextPort is a self-hosted gateway. It turns selected context from a private git repository into a short-lived URL so a person can bring that context into a chat with an online AI. One Go binary serves an operator dashboard and a read-only guest browser at `/s/{capability}/`. Skills for that person's agent live in `.agents/skills/use-contextport/` and `.agents/skills/operate-contextport/`.
 
 Start every session by reading `.pattern/ROUTER.md` before any other work.
 

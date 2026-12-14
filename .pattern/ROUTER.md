@@ -4,7 +4,7 @@
 
 ## Project summary
 
-**ContextPort** publishes a read-only view of a repository. Operators register a repo, scan it, and mint a revocable `/s/{capability}/` link. Guests get a file browser. The process is one Go binary with SQLite metadata.
+**ContextPort** publishes selected context from a private git repository as a short-lived URL an online AI can read. The person who wrote the problem statement wanted select remote context of complex private git projects brought into chats with providers such as ChatGPT or Claude via a simple URL for a short period of time. Operators register a repo, scan it, and mint a revocable `/s/{capability}/` link. Guests, including those AI chats, get a file browser and `GET /api/tree`, `/api/blob`, and `/api/commits`. The process is one Go binary with SQLite metadata. The GitHub token stays on the server.
 
 **gh-relay:** path filtering, the GitHub client, and secret scanning in `internal/filter`, `internal/github`, and `internal/secretscan` are adapted from [soub4i/gh-relay](https://github.com/soub4i/gh-relay) (ADR 0003). Do not import that module. Tunnels are still upstream-only.
 
@@ -34,8 +34,11 @@
 | Format | `task fmt` |
 | Full gate | `task check` |
 | Image | `task docker:build` |
+| Install a release | `sh install.sh` |
 
-CI (`.github/workflows/ci.yml`) runs `gofmt -l` (does not rewrite), golangci-lint, `go test -race ./...`, and govulncheck. Pre-commit runs `gofmt -w` and `go test ./...` without `-race`.
+CI (`.github/workflows/ci.yml`) runs `gofmt -l` (does not rewrite), golangci-lint, `go test -race ./...`, govulncheck, and `zsh tests/scripts/install_detect_test.zsh`. On a push to `main` that cuts a semantic-release version, and on a `v*` tag, the release-assets job publishes `contextport-{linux,darwin}-{amd64,arm64}` plus `SHA256SUMS`. `.github/workflows/pages.yml` builds the README site and deploys it to GitHub Pages on `main`. Pre-commit runs `gofmt -w` and `go test ./...` without `-race`.
+
+Agent skills for a user's chat, not for editing this repo: `.agents/skills/use-contextport/SKILL.md` (read a guest URL) and `.agents/skills/operate-contextport/SKILL.md` (install and run).
 
 ## Context map
 
@@ -70,8 +73,8 @@ After meaningful work, update the scaffold:
 | Understand what exists vs what is planned | `.pattern/context/architecture.md` |
 | Decide whether to reuse or invent | `.pattern/context/decisions.md` |
 
-## Current state (2026-12-13)
+## Current state (2026-12-14)
 
-- Implemented: operator dashboard, guest file browser, hashed capabilities, secret scan gate, demo handbook, SQLite, multi-arch build, GHCR publish and semantic-release on `main`.
-- Still ahead: snapshots, analysis, optional tunnels, dashboard auth beyond a single operator token.
+- Implemented: operator dashboard, guest file browser and JSON API, hashed capabilities with a 1h/8h/24h/7d TTL and revocation, secret scan gate, demo handbook, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages, `install.sh`.
+- Still ahead: snapshots, analysis, optional tunnels, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token. A loopback server is invisible to ChatGPT and Claude.
 - Go 1.26 with `modernc.org/sqlite` so builds stay `CGO_ENABLED=0`.

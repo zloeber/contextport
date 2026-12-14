@@ -1,5 +1,7 @@
 /bin/
 /dist/
+/site/index.md
+/site/agents/
 /tmp/
 /.tmp/
 /data/

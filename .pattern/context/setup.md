@@ -1,6 +1,6 @@
 ---
 title: Setup
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Setup
@@ -20,6 +20,8 @@ task dev
 ```
 
 Open http://127.0.0.1:8080. `task dev` is `go run ./cmd/contextport`.
+
+A released binary is installed with `sh install.sh`. It fetches `https://github.com/zloeber/contextport/releases/latest/download/contextport-{linux|darwin}-{amd64|arm64}` and checks `SHA256SUMS`. GitHub Pages publishes the README from `main` after the Pages source is set to GitHub Actions.
 
 ## Environment
 

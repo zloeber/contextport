@@ -12,6 +12,14 @@ mise install
 task setup
 ```
 
+## Install a release
+
+```bash
+sh install.sh
+```
+
+This downloads the latest GitHub release binary for the current OS and CPU and checks `SHA256SUMS`. Release assets are `contextport-linux-amd64`, `contextport-linux-arm64`, `contextport-darwin-amd64`, and `contextport-darwin-arm64`.
+
 ## Run locally
 
 ```bash
