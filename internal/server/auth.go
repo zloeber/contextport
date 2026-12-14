@@ -148,6 +148,11 @@ func (h *handler) consumeReveal(w http.ResponseWriter, r *http.Request) string {
 }
 
 func (h *handler) publicURL(r *http.Request, token string) string {
+	if h.tunnel != nil {
+		if origin := h.tunnel.Status().Origin; origin != "" {
+			return origin + "/s/" + token + "/"
+		}
+	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"

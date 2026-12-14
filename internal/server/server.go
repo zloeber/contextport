@@ -10,6 +10,7 @@ import (
 	"github.com/zloeber/contextport/internal/publish"
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
+	"github.com/zloeber/contextport/internal/tunnel"
 	webassets "github.com/zloeber/contextport/web"
 )
 
@@ -17,6 +18,7 @@ type Dependencies struct {
 	Store    *store.Store
 	Hub      *publish.Service
 	Sessions *session.Manager
+	Tunnel   *tunnel.Controller
 }
 
 type statusResponse struct {
@@ -35,30 +37,13 @@ type handler struct {
 	sessions *session.Manager
 	tmpl     *webassets.Templates
 	limit    *limiter
+	tunnel   *tunnel.Controller
 }
 
 func NewHandler(cfg config.Config, logger *slog.Logger, version string, deps Dependencies) http.Handler {
-	tmpl, err := webassets.ParseTemplates()
-	if err != nil {
-		panic(err)
-	}
-	h := &handler{
-		cfg:      cfg,
-		logger:   logger,
-		version:  version,
-		store:    deps.Store,
-		hub:      deps.Hub,
-		sessions: deps.Sessions,
-		tmpl:     tmpl,
-		limit:    newLimiter(),
-	}
-
+	h := newBaseHandler(cfg, logger, version, deps)
 	mux := http.NewServeMux()
-	static := http.StripPrefix("/static/", http.FileServer(http.FS(webassets.Static())))
-	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=60")
-		static.ServeHTTP(w, r)
-	}))
+	registerStatic(mux)
 	mux.HandleFunc("GET /healthz", h.healthz)
 	mux.HandleFunc("GET /readyz", h.readyz)
 	mux.HandleFunc("GET /api/v1/health", h.apiHealth)
@@ -71,12 +56,58 @@ func NewHandler(cfg config.Config, logger *slog.Logger, version string, deps Dep
 	mux.HandleFunc("POST /repos/{id}/delete", h.deleteRepo)
 	mux.HandleFunc("POST /publications", h.createPublication)
 	mux.HandleFunc("POST /publications/{id}/revoke", h.revoke)
+	if cfg.Tunnel.Mode != config.TunnelOff {
+		mux.HandleFunc("POST /tunnel/start", h.tunnelStart)
+		mux.HandleFunc("POST /tunnel/stop", h.tunnelStop)
+	}
+	registerGuest(mux, h)
+	return wrap(cfg, logger, mux)
+}
+
+// NewGuestHandler serves the public tunnel listener. It has guest pages and static files only.
+func NewGuestHandler(cfg config.Config, logger *slog.Logger, version string, deps Dependencies) http.Handler {
+	h := newBaseHandler(cfg, logger, version, deps)
+	mux := http.NewServeMux()
+	registerStatic(mux)
+	registerGuest(mux, h)
+	return wrap(cfg, logger, mux)
+}
+
+func newBaseHandler(cfg config.Config, logger *slog.Logger, version string, deps Dependencies) *handler {
+	tmpl, err := webassets.ParseTemplates()
+	if err != nil {
+		panic(err)
+	}
+	return &handler{
+		cfg:      cfg,
+		logger:   logger,
+		version:  version,
+		store:    deps.Store,
+		hub:      deps.Hub,
+		sessions: deps.Sessions,
+		tmpl:     tmpl,
+		limit:    newLimiter(),
+		tunnel:   deps.Tunnel,
+	}
+}
+
+func registerStatic(mux *http.ServeMux) {
+	static := http.StripPrefix("/static/", http.FileServer(http.FS(webassets.Static())))
+	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		static.ServeHTTP(w, r)
+	}))
+}
+
+func registerGuest(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("GET /s/{token}", h.guestRedirect)
 	mux.HandleFunc("GET /s/{token}/{$}", h.guestPage)
 	mux.HandleFunc("GET /s/{token}/api/tree", h.guestTree)
 	mux.HandleFunc("GET /s/{token}/api/blob", h.guestBlob)
 	mux.HandleFunc("GET /s/{token}/api/commits", h.guestCommits)
+}
 
+func wrap(cfg config.Config, logger *slog.Logger, mux http.Handler) http.Handler {
 	wrapped := withRecover(logger, mux)
 	wrapped = withRequestLimits(cfg.Server.MaxRequestBytes, wrapped)
 	wrapped = withSecurityHeaders(wrapped)
