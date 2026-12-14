@@ -66,6 +66,19 @@ func TestGuestListenerIsGuestOnly(t *testing.T) {
 	}
 }
 
+func TestTunnelRoutesWithoutControllerAreNotFound(t *testing.T) {
+	cfg := config.Default()
+	cfg.Tunnel.Mode = config.TunnelQuick
+	handler := newTunnelHandler(t, cfg, nil)
+	req := httptest.NewRequest(http.MethodPost, "/tunnel/start", strings.NewReader("csrf=x"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", rec.Code)
+	}
+}
+
 func TestTunnelOffHidesControls(t *testing.T) {
 	handler := newTestHandler(t, config.Default())
 	req := httptest.NewRequest(http.MethodPost, "/tunnel/start", strings.NewReader(""))

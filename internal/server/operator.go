@@ -276,6 +276,10 @@ func (h *handler) revoke(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) tunnelStart(w http.ResponseWriter, r *http.Request) {
+	if h.tunnel == nil {
+		http.NotFound(w, r)
+		return
+	}
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
@@ -288,6 +292,10 @@ func (h *handler) tunnelStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) tunnelStop(w http.ResponseWriter, r *http.Request) {
+	if h.tunnel == nil {
+		http.NotFound(w, r)
+		return
+	}
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
