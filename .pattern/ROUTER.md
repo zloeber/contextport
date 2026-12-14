@@ -72,9 +72,12 @@ After meaningful work, update the scaffold:
 | Prove a change | `.pattern/patterns/run-quality-gate.md` |
 | Understand what exists vs what is planned | `.pattern/context/architecture.md` |
 | Decide whether to reuse or invent | `.pattern/context/decisions.md` |
+| Resume local folder sources | `docs/superpowers/specs/2026-12-14-local-folders-design.md` |
 
 ## Current state (2026-12-14)
 
 - Implemented: operator dashboard, guest file browser and JSON API, hashed capabilities with a 1h/8h/24h/7d TTL and revocation, secret scan gate, demo handbook, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages, `install.sh`.
-- Still ahead: snapshots, analysis, optional tunnels, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token. A loopback server is invisible to ChatGPT and Claude.
+- Next: Cloudflare tunnel integration. Leave publication sources as GitHub or the demo handbook. Start from `.pattern/patterns/reuse-gh-relay.md`. A loopback server is invisible to ChatGPT and Claude.
+- After tunnels: local folder sources. Architecture is approved and deferred (ADR 0005). Resume at data flow, error handling, and tests.
+- Still ahead after that: snapshots, analysis, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token.
 - Go 1.26 with `modernc.org/sqlite` so builds stay `CGO_ENABLED=0`.
