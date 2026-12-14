@@ -36,7 +36,7 @@
 | Image | `task docker:build` |
 | Install a release | `sh install.sh` |
 
-CI (`.github/workflows/ci.yml`) runs `gofmt -l` (does not rewrite), golangci-lint, `go test -race ./...`, govulncheck, and `zsh tests/scripts/install_detect_test.zsh`. On a push to `main` that cuts a semantic-release version, and on a `v*` tag, the release-assets job publishes `contextport-{linux,darwin}-{amd64,arm64}` plus `SHA256SUMS`. `.github/workflows/pages.yml` builds the README site and deploys it to GitHub Pages on `main`. Pre-commit runs `gofmt -w` and `go test ./...` without `-race`.
+CI (`.github/workflows/ci.yml`) runs `gofmt -l` (does not rewrite), golangci-lint, `go test -race ./...`, govulncheck, and `sh tests/scripts/install_detect_test.sh`. On a push to `main` that cuts a semantic-release version, and on a `v*` tag, the release-assets job publishes `contextport-{linux,darwin}-{amd64,arm64}` plus `SHA256SUMS`. `.github/workflows/pages.yml` builds the README site on every pull request and deploys it to GitHub Pages on `main` when Pages is enabled. Pre-commit runs `gofmt -w` and `go test ./...` without `-race`.
 
 Agent skills for a user's chat, not for editing this repo: `.agents/skills/use-contextport/SKILL.md` (read a guest URL) and `.agents/skills/operate-contextport/SKILL.md` (install and run).
 

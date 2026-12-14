@@ -63,7 +63,7 @@ Skills in this repo tell an agent how to use ContextPort for the person in the c
 - [Read a publication URL](.agents/skills/use-contextport/SKILL.md)
 - [Install and run the gateway](.agents/skills/operate-contextport/SKILL.md)
 
-The project site is published from `main` with GitHub Pages.
+The project site is built from this README on every pull request and published from `main` with GitHub Pages. Pages for a private repository needs GitHub Pro, Team, or Enterprise, or a public repository.
 
 ## Quickstart
 

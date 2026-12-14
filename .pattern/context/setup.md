@@ -21,7 +21,7 @@ task dev
 
 Open http://127.0.0.1:8080. `task dev` is `go run ./cmd/contextport`.
 
-A released binary is installed with `sh install.sh`. It fetches `https://github.com/zloeber/contextport/releases/latest/download/contextport-{linux|darwin}-{amd64|arm64}` and checks `SHA256SUMS`. GitHub Pages publishes the README from `main` after the Pages source is set to GitHub Actions.
+A released binary is installed with `sh install.sh`. It fetches `https://github.com/zloeber/contextport/releases/latest/download/contextport-{linux|darwin}-{amd64|arm64}` and checks `SHA256SUMS`. GitHub Pages publishes the README from `main` when Pages is enabled. This private repository's plan does not include Pages; a public repository or GitHub Pro does. The Pages workflow still builds the site.
 
 ## Environment
 

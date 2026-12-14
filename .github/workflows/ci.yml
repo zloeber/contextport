@@ -47,7 +47,7 @@ jobs:
         run: govulncheck ./...
 
       - name: Test install target detection
-        run: zsh tests/scripts/install_detect_test.zsh
+        run: sh tests/scripts/install_detect_test.sh
 
   build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
