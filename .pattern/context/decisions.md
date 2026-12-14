@@ -32,6 +32,12 @@ Source text is `docs/decisions/`. This file is the index agents should update wh
 **Decision:** SQLite via `modernc.org/sqlite`. Capabilities are random, shown once, stored as SHA-256. High-severity scan findings block publication. Loopback may run without an operator token. Any other bind, including the container, requires one. Demo mode serves `contextport/handbook`. Merges to `main` cross-publish a multi-arch GHCR image and tag with go-semantic-release. That tag also gets four release binaries and `SHA256SUMS`. Guest access is time-limited, not one-time.
 **Do not inherit blindly:** process-local expiry as the only access control, tunnel-by-default, a guest SPA as the operator dashboard, or writing nothing down when ContextPort needs snapshots and audit history.
 
+## 2026-12-14 — Local folder sources
+
+**Status:** Proposed. Deferred until Cloudflare tunnel integration is on `main` (ADR 0005)
+**Decision:** Publish a plain folder or a local git checkout beside GitHub repositories. Reads are the live working tree. A checkout also exposes commit history and omits gitignored paths. The reader is pure Go via `go-git`, so the distroless image stays static. The operator may name any path, and guest reads stay inside it.
+**Resume:** `docs/superpowers/specs/2026-12-14-local-folders-design.md`, at data flow, error handling, and tests. Do not implement this inside the tunnel change.
+
 ## Template
 
 **Status:** Accepted | Superseded | Proposed

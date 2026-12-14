@@ -34,7 +34,7 @@ Outer middleware runs first: access log (capability paths redacted), security he
 
 Operator pages and guest pages do not share a template. Guest file reads go through the publication policy: deny wins, and a blob is served only when its path is on the filtered tree. The raw capability is not stored.
 
-Snapshots and tunnels are not implemented.
+Snapshots and tunnels are not implemented. Local folder sources are specified in ADR 0005 and are not implemented. Resume that work only after Cloudflare tunnel integration is on `main`.
 
 ## gh-relay
 

@@ -21,4 +21,4 @@ ContextPort starts as a modular monolith built as one Go binary with SQLite + fi
 - Core services (policy, repository, snapshot, capability, analysis).
 - Adapters (GitHub, git, SQLite, filesystem, optional tunnel).
 
-GitHub reads, path filtering, and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See ADR 0003. Snapshots, analysis, and optional tunnels are still ahead.
+GitHub reads, path filtering, and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See ADR 0003. Cloudflare tunnel integration is next. Local folder sources are specified in ADR 0005 and wait until that integration is on `main`. Snapshots and analysis are still ahead.
