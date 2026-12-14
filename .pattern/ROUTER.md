@@ -6,7 +6,7 @@
 
 **ContextPort** publishes selected context from a private git repository as a short-lived URL an online AI can read. The person who wrote the problem statement wanted select remote context of complex private git projects brought into chats with providers such as ChatGPT or Claude via a simple URL for a short period of time. Operators register a repo, scan it, and mint a revocable `/s/{capability}/` link. Guests, including those AI chats, get a file browser and `GET /api/tree`, `/api/blob`, and `/api/commits`. The process is one Go binary with SQLite metadata. The GitHub token stays on the server.
 
-**gh-relay:** path filtering, the GitHub client, and secret scanning in `internal/filter`, `internal/github`, and `internal/secretscan` are adapted from [soub4i/gh-relay](https://github.com/soub4i/gh-relay) (ADR 0003). Do not import that module. Tunnels are still upstream-only.
+**gh-relay:** path filtering, the GitHub client, secret scanning, and the Cloudflare quick tunnel in `internal/filter`, `internal/github`, `internal/secretscan`, and `internal/tunnel` are adapted from [soub4i/gh-relay](https://github.com/soub4i/gh-relay) (ADR 0003, ADR 0006). Do not import that module. Ngrok stays upstream.
 
 ## Non-negotiables
 
@@ -72,9 +72,11 @@ After meaningful work, update the scaffold:
 | Prove a change | `.pattern/patterns/run-quality-gate.md` |
 | Understand what exists vs what is planned | `.pattern/context/architecture.md` |
 | Decide whether to reuse or invent | `.pattern/context/decisions.md` |
+| Implement the Cloudflare tunnel | `docs/superpowers/specs/2026-12-14-cloudflare-tunnel-design.md` |
 
 ## Current state (2026-12-14)
 
-- Implemented: operator dashboard, guest file browser and JSON API, hashed capabilities with a 1h/8h/24h/7d TTL and revocation, secret scan gate, demo handbook, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages, `install.sh`.
-- Still ahead: snapshots, analysis, optional tunnels, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token. A loopback server is invisible to ChatGPT and Claude.
+- Implemented: operator dashboard, guest file browser and JSON API, hashed capabilities with a 1h/8h/24h/7d TTL and revocation, secret scan gate, demo handbook, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages, `install.sh`, optional `quick` and `named` Cloudflare tunnels (ADR 0006).
+- A loopback server without a tunnel is still invisible to ChatGPT and Claude. `cloudflared` must be on `PATH`. The container image does not include it.
+- Still ahead: snapshots, analysis, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token. Local folder sources are a separate effort.
 - Go 1.26 with `modernc.org/sqlite` so builds stay `CGO_ENABLED=0`.

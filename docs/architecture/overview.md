@@ -11,7 +11,8 @@ ContextPort starts as a modular monolith built as one Go binary with SQLite + fi
 - `internal/github`: GitHub read client and the built-in demo handbook.
 - `internal/filter` and `internal/secretscan`: adapted from gh-relay.
 - `internal/publish`: scan-then-publish and guest file reads.
-- `internal/server`: operator dashboard, guest API, health endpoints.
+- `internal/server`: operator dashboard, guest API, health endpoints, guest-only tunnel listener.
+- `internal/tunnel`: optional `cloudflared` quick and named tunnels.
 - `web/`: operator dashboard and guest file browser.
 
 ## Target layering
@@ -21,4 +22,4 @@ ContextPort starts as a modular monolith built as one Go binary with SQLite + fi
 - Core services (policy, repository, snapshot, capability, analysis).
 - Adapters (GitHub, git, SQLite, filesystem, optional tunnel).
 
-GitHub reads, path filtering, and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See ADR 0003. Snapshots, analysis, and optional tunnels are still ahead.
+GitHub reads, path filtering, secret scanning, and the Cloudflare quick tunnel are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See ADR 0003 and ADR 0006. Snapshots and analysis are still ahead.

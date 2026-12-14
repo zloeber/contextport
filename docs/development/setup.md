@@ -41,5 +41,11 @@ Environment variables:
 - `CONTEXTPORT_OPERATOR_TOKEN` (required when the listen address is not loopback)
 - `CONTEXTPORT_DEMO` (`true` serves the built-in `contextport/handbook` repository)
 - `CONTEXTPORT_SCAN_CONTENT` (default: `true`)
+- `CONTEXTPORT_TUNNEL` (`off`, `quick`, or `named`; default: `off`)
+- `CONTEXTPORT_TUNNEL_TOKEN` (required for `named`; passed to `cloudflared` as `TUNNEL_TOKEN`)
+- `CONTEXTPORT_TUNNEL_HOSTNAME` (required for `named`; a DNS name such as `tunnel.example.com`)
+- `CONTEXTPORT_TUNNEL_LISTEN` (default: `127.0.0.1:8081`; loopback guest listener for `quick` and `named`)
+
+`quick` and `named` need `cloudflared` on `PATH`. The container image does not include it. The guest listener serves `/s/` and `/static/` only. The dashboard stays on `CONTEXTPORT_LISTEN_ADDR`. While the tunnel is running, a new guest link uses the public `https` origin.
 
 `task dev:demo` sets `CONTEXTPORT_DEMO=1`.

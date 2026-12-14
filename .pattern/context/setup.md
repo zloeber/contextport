@@ -36,6 +36,12 @@ A released binary is installed with `sh install.sh`. It fetches `https://github.
 | `CONTEXTPORT_OPERATOR_TOKEN` | empty | Required off loopback |
 | `CONTEXTPORT_DEMO` | `false` | `true` serves `contextport/handbook` |
 | `CONTEXTPORT_SCAN_CONTENT` | `true` | Content rules during scan and publish |
+| `CONTEXTPORT_TUNNEL` | `off` | `off`, `quick`, or `named`. Empty string fails `Validate` |
+| `CONTEXTPORT_TUNNEL_TOKEN` | empty | Required for `named`. Not logged |
+| `CONTEXTPORT_TUNNEL_HOSTNAME` | empty | Required for `named`. DNS name, no scheme or path |
+| `CONTEXTPORT_TUNNEL_LISTEN` | `127.0.0.1:8081` | Loopback, and different from the main listen address, when the mode is `quick` or `named` |
+
+`quick` and `named` spawn `cloudflared` against the guest listener. That listener serves guest routes and static files. The image does not contain `cloudflared`. `off` ignores the token, hostname, and guest listen address.
 
 Timeouts (`ReadTimeout` 10s, `WriteTimeout` 30s, `IdleTimeout` 60s, `ShutdownTimeout` 10s) come from `config.Default` and have no env vars.
 

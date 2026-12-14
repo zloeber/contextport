@@ -32,6 +32,12 @@ Source text is `docs/decisions/`. This file is the index agents should update wh
 **Decision:** SQLite via `modernc.org/sqlite`. Capabilities are random, shown once, stored as SHA-256. High-severity scan findings block publication. Loopback may run without an operator token. Any other bind, including the container, requires one. Demo mode serves `contextport/handbook`. Merges to `main` cross-publish a multi-arch GHCR image and tag with go-semantic-release. That tag also gets four release binaries and `SHA256SUMS`. Guest access is time-limited, not one-time.
 **Do not inherit blindly:** process-local expiry as the only access control, tunnel-by-default, a guest SPA as the operator dashboard, or writing nothing down when ContextPort needs snapshots and audit history.
 
+## 2026-12-14 — Cloudflare tunnel
+
+**Status:** Accepted (ADR 0006)
+**Decision:** Optional `off`, `quick`, or `named` Cloudflare tunnel. A second loopback listener serves guest routes and static files. `cloudflared` is spawned against that listener. The dashboard can stop and start the configured mode. The token is not logged. Ngrok and the distroless image stay as they are.
+**Spec:** `docs/superpowers/specs/2026-12-14-cloudflare-tunnel-design.md`
+
 ## Template
 
 **Status:** Accepted | Superseded | Proposed
