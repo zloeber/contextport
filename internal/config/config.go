@@ -90,7 +90,7 @@ func Load() (Config, error) {
 	cfg.Server.ListenAddr = getEnv("CONTEXTPORT_LISTEN_ADDR", cfg.Server.ListenAddr)
 	cfg.Storage.DataDir = getEnv("CONTEXTPORT_DATA_DIR", cfg.Storage.DataDir)
 	cfg.Storage.DatabasePath = getEnv("CONTEXTPORT_DATABASE_PATH", cfg.Storage.DatabasePath)
-	cfg.GitHubToken = getEnv("CONTEXTPORT_GITHUB_TOKEN", "")
+	cfg.GitHubToken = githubToken()
 	cfg.OperatorToken = getEnv("CONTEXTPORT_OPERATOR_TOKEN", "")
 	cfg.Tunnel.Mode = TunnelMode(strings.ToLower(strings.TrimSpace(getEnv("CONTEXTPORT_TUNNEL", string(cfg.Tunnel.Mode)))))
 	cfg.Tunnel.Token = getEnv("CONTEXTPORT_TUNNEL_TOKEN", "")
@@ -224,6 +224,14 @@ func parseBool(value string) (bool, error) {
 	default:
 		return false, fmt.Errorf("invalid boolean %q", value)
 	}
+}
+
+// githubToken uses GITHUB_TOKEN unless CONTEXTPORT_GITHUB_TOKEN is set.
+func githubToken() string {
+	if token := strings.TrimSpace(getEnv("CONTEXTPORT_GITHUB_TOKEN", "")); token != "" {
+		return token
+	}
+	return strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 }
 
 func getEnv(key, fallback string) string {

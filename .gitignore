@@ -1,4 +1,6 @@
 /bin/
+.env
+.gitsecrets.local.lock
 /dist/
 /site/index.md
 /site/agents/

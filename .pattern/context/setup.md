@@ -32,7 +32,8 @@ A released binary is installed with `sh install.sh`. It fetches `https://github.
 | `CONTEXTPORT_DATABASE_PATH` | `./data/contextport.db` | Unused by the server today |
 | `CONTEXTPORT_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `CONTEXTPORT_MAX_REQUEST_BYTES` | `1048576` | Must be a positive int64 |
-| `CONTEXTPORT_GITHUB_TOKEN` | empty | Read access for real repositories |
+| `GITHUB_TOKEN` | empty | Read access for real repositories. Used when `CONTEXTPORT_GITHUB_TOKEN` is unset |
+| `CONTEXTPORT_GITHUB_TOKEN` | empty | Overrides `GITHUB_TOKEN` when set |
 | `CONTEXTPORT_OPERATOR_TOKEN` | empty | Required off loopback |
 | `CONTEXTPORT_DEMO` | `false` | `true` serves `contextport/handbook` |
 | `CONTEXTPORT_SCAN_CONTENT` | `true` | Content rules during scan and publish |

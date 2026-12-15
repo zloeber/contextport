@@ -21,7 +21,7 @@ That downloads `contextport-{linux|darwin}-{amd64|arm64}` from the latest GitHub
 
 ## Run
 
-1. For a private repository, set `CONTEXTPORT_GITHUB_TOKEN` to a token that can read that repo. Never put the token in the guest URL or in a chat.
+1. For a private repository, set `GITHUB_TOKEN` to a token that can read that repo. `CONTEXTPORT_GITHUB_TOKEN` overrides it. Never put the token in the guest URL or in a chat.
 2. `contextport` listens on `127.0.0.1:8080` by default. An online AI cannot open loopback. To hand the URL to ChatGPT or Claude, bind a reachable address and set `CONTEXTPORT_OPERATOR_TOKEN`.
 3. Open `/`, register `owner/name` and a branch, then create a link for 1h, 8h, 24h, or 7 days. Copy the URL when it is shown. It is not shown again. Revoke it from the dashboard when the chat is done.
 4. `CONTEXTPORT_DEMO=1 contextport` serves the built-in handbook and needs no GitHub token. Use that only to learn the guest API.

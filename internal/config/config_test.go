@@ -112,6 +112,32 @@ func TestTunnelOffIgnoresUnusedSettings(t *testing.T) {
 	}
 }
 
+func TestGitHubTokenDefaultsToGitHubToken(t *testing.T) {
+	t.Setenv("CONTEXTPORT_GITHUB_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "env-token")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitHubToken != "env-token" {
+		t.Fatalf("GitHubToken = %q", cfg.GitHubToken)
+	}
+}
+
+func TestContextPortGitHubTokenOverridesGitHubToken(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "env-token")
+	t.Setenv("CONTEXTPORT_GITHUB_TOKEN", "app-token")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitHubToken != "app-token" {
+		t.Fatalf("GitHubToken = %q", cfg.GitHubToken)
+	}
+}
+
 func TestOperatorTokenRequiredOffLoopback(t *testing.T) {
 	t.Setenv("CONTEXTPORT_LISTEN_ADDR", "0.0.0.0:8080")
 	if _, err := Load(); err == nil {
