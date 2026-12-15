@@ -46,7 +46,7 @@ task dev:demo
 
 Then open <http://127.0.0.1:8080> and add `contextport/handbook`.
 
-With a real repository, set `CONTEXTPORT_GITHUB_TOKEN` and leave demo mode off. A non-loopback bind, including the container image, also requires `CONTEXTPORT_OPERATOR_TOKEN`.
+With a real repository, set `GITHUB_TOKEN` and leave demo mode off. `CONTEXTPORT_GITHUB_TOKEN` overrides it when you want a separate credential. A non-loopback bind, including the container image, also requires `CONTEXTPORT_OPERATOR_TOKEN`.
 
 ## Install
 

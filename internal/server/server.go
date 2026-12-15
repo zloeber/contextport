@@ -38,10 +38,14 @@ type handler struct {
 	tmpl     *webassets.Templates
 	limit    *limiter
 	tunnel   *tunnel.Controller
+	links    linkGate
 }
 
 func NewHandler(cfg config.Config, logger *slog.Logger, version string, deps Dependencies) http.Handler {
-	h := newBaseHandler(cfg, logger, version, deps)
+	return newBaseHandler(cfg, logger, version, deps).operatorHandler()
+}
+
+func (h *handler) operatorHandler() http.Handler {
 	mux := http.NewServeMux()
 	registerStatic(mux)
 	mux.HandleFunc("GET /healthz", h.healthz)
@@ -56,12 +60,12 @@ func NewHandler(cfg config.Config, logger *slog.Logger, version string, deps Dep
 	mux.HandleFunc("POST /repos/{id}/delete", h.deleteRepo)
 	mux.HandleFunc("POST /publications", h.createPublication)
 	mux.HandleFunc("POST /publications/{id}/revoke", h.revoke)
-	if cfg.Tunnel.Mode != config.TunnelOff {
+	if h.cfg.Tunnel.Mode != config.TunnelOff {
 		mux.HandleFunc("POST /tunnel/start", h.tunnelStart)
 		mux.HandleFunc("POST /tunnel/stop", h.tunnelStop)
 	}
 	registerGuest(mux, h)
-	return wrap(cfg, logger, mux)
+	return wrap(h.cfg, h.logger, mux)
 }
 
 // NewGuestHandler serves the public tunnel listener. It has guest pages and static files only.

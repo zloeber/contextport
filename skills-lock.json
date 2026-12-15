@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "secretzero": {
+      "commit": "417a85ef769f06081322d3b974bd7c5611853b25",
+      "computedHash": "86e0bd81789695bce568a60d8a52842f706b3f5b888c5fd8f65d6b8a1cf18cb2",
+      "skillPath": "skills/secretzero/SKILL.md",
+      "source": "zloeber/SecretZero",
+      "sourceType": "github"
+    },
+    "secretzero-author": {
+      "commit": "417a85ef769f06081322d3b974bd7c5611853b25",
+      "computedHash": "c8adcc1fec059cef7499c469c5d1fc95bfc48b5cda16a40fb6204e61991777ca",
+      "skillPath": "skills/secretzero-author/SKILL.md",
+      "source": "zloeber/SecretZero",
+      "sourceType": "github"
+    },
+    "secretzero-handle": {
+      "commit": "417a85ef769f06081322d3b974bd7c5611853b25",
+      "computedHash": "9c3fda70ef2f083dd252129432582d18b92a7b64e0d8d9b01fc0b5c2c40512de",
+      "skillPath": "skills/secretzero-handle/SKILL.md",
+      "source": "zloeber/SecretZero",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

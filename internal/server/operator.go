@@ -250,7 +250,13 @@ func (h *handler) createPublication(w http.ResponseWriter, r *http.Request) {
 		h.redirect(w, r, "error", "Choose a lifetime of 1 hour, 8 hours, 24 hours, or 7 days.")
 		return
 	}
-	raw, _, err := h.hub.Publish(r.Context(), r.FormValue("repository_id"), ttl)
+	repoID := r.FormValue("repository_id")
+	if !h.links.begin(repoID) {
+		h.redirect(w, r, "error", linkBusyMessage)
+		return
+	}
+	defer h.links.end(repoID)
+	raw, _, err := h.hub.Publish(r.Context(), repoID, ttl)
 	var blocked *publish.SecretBlockError
 	if errors.As(err, &blocked) {
 		h.redirect(w, r, "error", "Publication blocked. The scan found high-risk files in the visible tree.")
