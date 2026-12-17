@@ -18,35 +18,35 @@ A publication lasts 1 hour, 8 hours, 24 hours, or 7 days, and the operator can r
 sequenceDiagram
     participant Operator
     participant ContextPort
-    participant GitHub
+    participant Workspace as Local Git directory
     participant Guest as Guest or AI harness
 
-    Operator->>ContextPort: Register private repo and branch
-    ContextPort->>GitHub: Read tree with the server token
-    ContextPort->>ContextPort: Filter paths, scan, block on high severity
+    Operator->>ContextPort: Point at a local directory
+    ContextPort->>Workspace: Read the working tree
+    ContextPort->>ContextPort: Filter paths and scan
     Operator->>ContextPort: Mint link (1h, 8h, 24h, or 7d)
     ContextPort-->>Operator: Show raw capability once
-    Guest->>ContextPort: GET /s/{capability}/api/tree or /api/blob
-    ContextPort->>GitHub: Re-read the pinned branch
+    Guest->>ContextPort: GET /api/v1/tree or /api/v1/blob with Authorization Bearer
+    ContextPort->>Workspace: Re-read the working tree
     ContextPort-->>Guest: Filtered files only
-    Note over ContextPort,Guest: Expiry or revoke makes the same URL fail
+    Note over ContextPort,Guest: Expiry or revoke makes the same capability fail
 ```
 
-That guest URL is the piece you would hand to ChatGPT or Claude Desktop. The GitHub token never leaves ContextPort. A client that can make HTTPS GET requests can use /s/{capability}/api/tree, /api/blob, and /api/commits. The HTML page at /s/{capability}/ is a reading guide. /s/{capability}/browse is the file browser.
+The operator points ContextPort at a local Git directory. A guest, including ChatGPT or Claude, calls `/api/v1` with `Authorization: Bearer` and the raw capability. `GET /api/v1/workspace`, `/tree`, `/blob`, `/search`, and `/status` accept `read`, `propose`, and `apply`. The HTML page at `/s/{capability}/` is a reading guide, and `/s/{capability}/browse` is the file browser. Those two URLs work only for a `read` capability.
 
 ## Current status
 
-The operator dashboard registers a repository, scans it, and creates a revocable read-only link. Guests open `/s/{capability}/` for a reading guide and `/s/{capability}/browse` for the file browser. Path filtering, the GitHub client, and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See `docs/decisions/0003-reuse-gh-relay.md`.
+The operator registers a local directory and creates a revocable link. Guests open `/s/{capability}/` for a reading guide and `/s/{capability}/browse` for the file browser. Agents use `Authorization: Bearer` on `/api/v1`. Path filtering and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See `docs/decisions/0003-reuse-gh-relay.md`.
 
-Try it without a GitHub token:
+Try the built-in handbook:
 
 ```bash
 task dev:demo
 ```
 
-Then open <http://127.0.0.1:8080> and add `contextport/handbook`.
+`task dev:demo` sets `CONTEXTPORT_DEMO=1`. That creates a temporary Git working tree, commits the handbook, and registers that directory. Then open <http://127.0.0.1:8080>.
 
-With a real repository, set `GITHUB_TOKEN` and leave demo mode off. `CONTEXTPORT_GITHUB_TOKEN` overrides it when you want a separate credential. A non-loopback bind, including the container image, also requires `CONTEXTPORT_OPERATOR_TOKEN`.
+For a real tree, set `CONTEXTPORT_WORKSPACE` to the local directory and leave demo mode off. A non-loopback bind, including the container image, also requires `CONTEXTPORT_OPERATOR_TOKEN`.
 
 ## Install
 

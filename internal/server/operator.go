@@ -1,16 +1,18 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"net/http"
+	"os"
 	"time"
 
+	"github.com/zloeber/contextport/internal/capability"
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/publish"
-	"github.com/zloeber/contextport/internal/secretscan"
+	"github.com/zloeber/contextport/internal/demo"
+	"github.com/zloeber/contextport/internal/filter"
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
+	"github.com/zloeber/contextport/internal/workspace"
 )
 
 type findingView struct {
@@ -133,7 +135,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	if !h.requireOperator(w, r, data, ok) {
 		return
 	}
-	if h.store == nil || h.hub == nil {
+	if h.store == nil {
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -143,7 +145,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		CSRF:         data.CSRF,
 		Demo:         h.cfg.Demo,
 		LoopbackOpen: h.openOperator(),
-		DefaultDeny:  publish.DefaultDeny,
+		DefaultDeny:  filter.DefaultDeny,
 		RevealURL:    h.consumeReveal(w, r),
 	}
 	if flash.Level == "error" {
@@ -151,7 +153,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	} else {
 		page.Notice = flash.Text
 	}
-	page.GitHubStatus, page.GitHubOK = h.githubStatus(r.Context())
+	page.GitHubStatus, page.GitHubOK = h.localSourceStatus()
 	if h.tunnel != nil && h.cfg.Tunnel.Mode != config.TunnelOff {
 		st := h.tunnel.Status()
 		page.TunnelEnabled = true
@@ -161,12 +163,12 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		page.TunnelRunning = st.Running
 	}
 
-	repos, err := h.store.ListRepositories(r.Context())
+	workspaces, err := h.store.ListWorkspaces(r.Context())
 	if err != nil {
 		http.Error(w, "could not load repositories", http.StatusInternalServerError)
 		return
 	}
-	pubs, err := h.store.ListPublications(r.Context())
+	caps, err := h.store.ListCapabilities(r.Context())
 	if err != nil {
 		http.Error(w, "could not load publications", http.StatusInternalServerError)
 		return
@@ -177,11 +179,13 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	for _, repo := range repos {
-		page.Repos = append(page.Repos, toRepoView(repo))
+	names := map[string]string{}
+	for _, ws := range workspaces {
+		page.Repos = append(page.Repos, toRepoView(r, ws))
+		names[ws.ID] = ws.Name
 	}
-	for _, pub := range pubs {
-		page.Pubs = append(page.Pubs, toPubView(pub, now))
+	for _, grant := range caps {
+		page.Pubs = append(page.Pubs, toPubView(grant, names[grant.WorkspaceID], now))
 	}
 	for _, event := range events {
 		page.Audit = append(page.Audit, auditView{
@@ -200,30 +204,43 @@ func (h *handler) createRepo(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	repo, err := h.hub.AddRepository(r.Context(), r.FormValue("repository"), r.FormValue("branch"), r.FormValue("allow"), r.FormValue("deny"))
+	if !h.cfg.Demo {
+		h.redirect(w, r, "error", "Point at a local directory.")
+		return
+	}
+	dir, err := demo.Materialize(r.Context())
 	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	h.redirect(w, r, "notice", "Added "+repo.Owner+"/"+repo.Name+".")
+	if _, err := filter.NewPolicy(r.FormValue("allow"), r.FormValue("deny")); err != nil {
+		_ = os.RemoveAll(dir)
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	if _, err := h.store.CreateWorkspace(r.Context(), demo.Name, dir, h.cfg.HonorGitignore, h.cfg.MaxFileBytes, r.FormValue("allow"), r.FormValue("deny")); err != nil {
+		_ = os.RemoveAll(dir)
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.redirect(w, r, "notice", "Added "+demo.Name+".")
 }
 
 func (h *handler) scanRepo(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	findings, err := h.hub.Scan(r.Context(), r.PathValue("id"))
+	ws, err := h.store.GetWorkspace(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	high := 0
-	for _, finding := range findings {
-		if finding.Severity == secretscan.SeverityHigh {
-			high++
-		}
+	high, err := highRiskVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
 	}
-	if high > 0 {
+	if high {
 		h.redirect(w, r, "error", "Scan found high-risk files. Adjust the deny rules before creating a link.")
 		return
 	}
@@ -234,7 +251,7 @@ func (h *handler) deleteRepo(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	if err := h.store.DeleteRepository(r.Context(), r.PathValue("id")); err != nil {
+	if err := h.store.DeleteWorkspace(r.Context(), r.PathValue("id")); err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
@@ -256,13 +273,27 @@ func (h *handler) createPublication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.links.end(repoID)
-	raw, _, err := h.hub.Publish(r.Context(), repoID, ttl)
-	var blocked *publish.SecretBlockError
-	if errors.As(err, &blocked) {
+	ws, err := h.store.GetWorkspace(r.Context(), repoID)
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	high, err := highRiskVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	if high {
 		h.redirect(w, r, "error", "Publication blocked. The scan found high-risk files in the visible tree.")
 		return
 	}
+	raw, hash, prefix, err := capability.NewToken()
 	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	now := time.Now()
+	if _, err := h.store.CreateCapability(r.Context(), ws.ID, hash, prefix, "read", now.Add(ttl), now); err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
@@ -274,7 +305,7 @@ func (h *handler) revoke(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	if err := h.store.RevokePublication(r.Context(), r.PathValue("id"), time.Now()); err != nil {
+	if err := h.store.RevokeCapability(r.Context(), r.PathValue("id"), time.Now()); err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
@@ -325,19 +356,11 @@ func (h *handler) guardPost(w http.ResponseWriter, r *http.Request) (data sessio
 	return data, true
 }
 
-func (h *handler) githubStatus(ctx context.Context) (string, bool) {
+func (h *handler) localSourceStatus() (string, bool) {
 	if h.cfg.Demo {
 		return "Demo handbook", true
 	}
-	if h.cfg.GitHubToken == "" {
-		return "GitHub token not set", false
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	if err := h.hub.Ping(pingCtx); err != nil {
-		return cleanError(err), false
-	}
-	return "GitHub connected", true
+	return "Local workspace", true
 }
 
 func (h *handler) render(w http.ResponseWriter, name string, data any) {
@@ -353,40 +376,27 @@ func (h *handler) renderStatus(w http.ResponseWriter, status int, name string, d
 	}
 }
 
-func toRepoView(repo store.Repository) repoView {
-	view := repoView{
-		ID:     repo.ID,
-		Label:  repo.Owner + "/" + repo.Name,
-		Branch: repo.Branch,
-		Allow:  repo.Allow,
-		Deny:   repo.Deny,
+func toRepoView(r *http.Request, ws store.Workspace) repoView {
+	branch := ""
+	if meta, err := workspace.Inspect(r.Context(), ws.RootPath); err == nil {
+		branch = meta.Branch
 	}
-	if repo.ScannedAt != nil {
-		view.Scanned = repo.ScannedAt.Format("02 Jan 15:04 UTC")
+	return repoView{
+		ID:     ws.ID,
+		Label:  ws.Name,
+		Branch: branch,
+		Allow:  ws.Allow,
+		Deny:   ws.Deny,
 	}
-	for _, finding := range repo.Findings {
-		severity := "medium"
-		if finding.Severity == secretscan.SeverityHigh {
-			severity = "high"
-			view.High++
-		}
-		view.Findings = append(view.Findings, findingView{
-			Severity: severity,
-			Path:     finding.Path,
-			Rule:     finding.Rule,
-			Kind:     string(finding.Type),
-		})
-	}
-	return view
 }
 
-func toPubView(pub store.Publication, now time.Time) pubView {
+func toPubView(grant store.Capability, label string, now time.Time) pubView {
 	return pubView{
-		ID:      pub.ID,
-		Label:   pub.Owner + "/" + pub.Name,
-		Prefix:  pub.TokenPrefix,
-		Expires: pub.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
-		Status:  pub.Status(now),
+		ID:      grant.ID,
+		Label:   label,
+		Prefix:  grant.TokenPrefix,
+		Expires: grant.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
+		Status:  grant.Status(now),
 	}
 }
 
@@ -406,7 +416,7 @@ func cleanError(err error) string {
 	if errors.Is(err, store.ErrConflict) {
 		return "That repository and branch is already registered."
 	}
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, publish.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		return "That record was not found."
 	}
 	text := err.Error()

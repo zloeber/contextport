@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/publish"
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
 	"github.com/zloeber/contextport/internal/tunnel"
@@ -16,7 +15,6 @@ import (
 
 type Dependencies struct {
 	Store    *store.Store
-	Hub      *publish.Service
 	Sessions *session.Manager
 	Tunnel   *tunnel.Controller
 }
@@ -33,7 +31,6 @@ type handler struct {
 	logger   *slog.Logger
 	version  string
 	store    *store.Store
-	hub      *publish.Service
 	sessions *session.Manager
 	tmpl     *webassets.Templates
 	limit    *limiter
@@ -89,7 +86,6 @@ func newBaseHandler(cfg config.Config, logger *slog.Logger, version string, deps
 		logger:   logger,
 		version:  version,
 		store:    deps.Store,
-		hub:      deps.Hub,
 		sessions: deps.Sessions,
 		tmpl:     tmpl,
 		limit:    newLimiter(),
@@ -112,7 +108,6 @@ func registerGuest(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("GET /s/{token}/browse/", h.guestPage)
 	mux.HandleFunc("GET /s/{token}/api/tree", h.guestTree)
 	mux.HandleFunc("GET /s/{token}/api/blob", h.guestBlob)
-	mux.HandleFunc("GET /s/{token}/api/commits", h.guestCommits)
 }
 
 func wrap(cfg config.Config, logger *slog.Logger, mux http.Handler) http.Handler {

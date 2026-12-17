@@ -11,9 +11,6 @@ import (
 	"testing"
 
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/github"
-	"github.com/zloeber/contextport/internal/publish"
-	"github.com/zloeber/contextport/internal/secretscan"
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
 )
@@ -62,10 +59,8 @@ func newTestHandler(t *testing.T, cfg config.Config) http.Handler {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	cfg.Demo = true
-	hub := publish.New(st, github.NewDemo(), secretscan.New(secretscan.Options{ScanContent: true}), true)
 	return NewHandler(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{
 		Store:    st,
-		Hub:      hub,
 		Sessions: session.New([]byte("0123456789abcdef0123456789abcdef")),
 	})
 }

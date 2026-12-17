@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zloeber/contextport/internal/capability"
 	"github.com/zloeber/contextport/internal/filter"
 	"github.com/zloeber/contextport/internal/policy"
-	"github.com/zloeber/contextport/internal/publish"
 	"github.com/zloeber/contextport/internal/store"
 	"github.com/zloeber/contextport/internal/workspace"
 )
@@ -228,7 +228,7 @@ func (h *handler) openWorkspace(w http.ResponseWriter, r *http.Request) (workspa
 		http.NotFound(w, r)
 		return workspaceGate{}, false
 	}
-	capability, err := h.store.FindCapability(r.Context(), publish.HashToken(raw), time.Now())
+	found, err := h.store.FindCapability(r.Context(), capability.HashToken(raw), time.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			http.NotFound(w, r)
@@ -237,11 +237,11 @@ func (h *handler) openWorkspace(w http.ResponseWriter, r *http.Request) (workspa
 		writeWorkspaceFailure(w)
 		return workspaceGate{}, false
 	}
-	if !workspaceReadScope(capability.Scope) {
+	if !workspaceReadScope(found.Scope) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": workspaceForbidden})
 		return workspaceGate{}, false
 	}
-	ws, err := h.store.GetWorkspace(r.Context(), capability.WorkspaceID)
+	ws, err := h.store.GetWorkspace(r.Context(), found.WorkspaceID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			http.NotFound(w, r)
@@ -264,7 +264,7 @@ func (h *handler) openWorkspace(w http.ResponseWriter, r *http.Request) (workspa
 		writeWorkspaceFailure(w)
 		return workspaceGate{}, false
 	}
-	return workspaceGate{ws: ws, cap: capability, rd: reader}, true
+	return workspaceGate{ws: ws, cap: found, rd: reader}, true
 }
 
 func bearerToken(r *http.Request) (string, bool) {

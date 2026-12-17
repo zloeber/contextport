@@ -12,6 +12,9 @@ import (
 //go:embed 0002_workspace.sql
 var migration0002 string
 
+//go:embed 0003_drop_github.sql
+var migration0003 string
+
 type migration struct {
 	version int
 	sql     string
@@ -76,6 +79,7 @@ func embeddedMigrations() []migration {
 	return []migration{
 		{version: 1, sql: schema},
 		{version: 2, sql: migration0002},
+		{version: 3, sql: migration0003},
 	}
 }
 

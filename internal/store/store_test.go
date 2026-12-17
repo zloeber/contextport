@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/zloeber/contextport/internal/secretscan"
 )
 
 func TestSchemaMatchesMigration(t *testing.T) {
@@ -23,95 +21,23 @@ func TestSchemaMatchesMigration(t *testing.T) {
 	}
 }
 
-func TestRepositoryPublicationLifecycle(t *testing.T) {
-	st := openTest(t)
-	ctx := context.Background()
-	repo, err := st.CreateRepository(ctx, "contextport", "handbook", "main", "", ".env")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.CreateRepository(ctx, "contextport", "handbook", "main", "", ""); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate error = %v", err)
-	}
-
-	findings := []secretscan.Finding{{
-		Severity: secretscan.SeverityHigh,
-		Type:     secretscan.FindingTypePath,
-		Path:     ".env",
-		Rule:     "dotenv file",
-	}}
-	scanned := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
-	if err := st.SaveScan(ctx, repo.ID, findings, scanned); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := st.GetRepository(ctx, repo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded.Findings) != 1 || loaded.Findings[0].Path != ".env" || loaded.ScannedAt == nil {
-		t.Fatalf("scan was not stored: %#v", loaded)
-	}
-
-	expires := scanned.Add(time.Hour)
-	pub, err := st.CreatePublication(ctx, repo.ID, "hash-1", "abcd12", expires, scanned)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found, err := st.FindPublication(ctx, "hash-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if found.ID != pub.ID || found.Owner != "contextport" || found.Status(scanned) != "active" {
-		t.Fatalf("publication = %#v", found)
-	}
-	if found.Status(expires.Add(time.Second)) != "expired" {
-		t.Fatal("expected expiry")
-	}
-	if err := st.RevokePublication(ctx, pub.ID, scanned); err != nil {
-		t.Fatal(err)
-	}
-	found, err = st.FindPublication(ctx, "hash-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if found.Status(scanned) != "revoked" {
-		t.Fatalf("status = %s", found.Status(scanned))
-	}
-
-	if err := st.AddAudit(ctx, pub.ID, "view", "README.md", "127.0.0.1:1", scanned); err != nil {
-		t.Fatal(err)
-	}
-	events, err := st.ListAudit(ctx, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(events) != 1 || events[0].TokenPrefix != "abcd12" || events[0].Path != "README.md" {
-		t.Fatalf("audit = %#v", events)
-	}
-
-	if err := st.DeleteRepository(ctx, repo.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.FindPublication(ctx, "hash-1"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("deleted publication error = %v", err)
-	}
-}
-
 func TestMigrationCreatesWorkspaceSchemaOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "contextport.db")
 	st := openAt(t, path)
 	requireTables(t, st.db,
 		"schema_migrations",
-		"repositories",
-		"publications",
 		"audit_events",
 		"workspaces",
 		"capabilities",
 		"changesets",
 		"changeset_files",
 	)
+	names := tableNames(t, st.db)
+	if names["repositories"] || names["publications"] {
+		t.Fatal("GitHub tables still exist after migration")
+	}
 	assertSchemaMigrationsColumns(t, st.db)
-	if versions := migrationVersions(t, st.db); len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
+	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
 		t.Fatalf("versions = %v", versions)
 	}
 	if err := st.Close(); err != nil {
@@ -119,15 +45,15 @@ func TestMigrationCreatesWorkspaceSchemaOnce(t *testing.T) {
 	}
 
 	st = openAt(t, path)
-	if versions := migrationVersions(t, st.db); len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
+	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
 		t.Fatalf("second open versions = %v", versions)
 	}
 	var count int
-	if err := st.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 2`).Scan(&count); err != nil {
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 3`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
-		t.Fatalf("version 2 rows = %d", count)
+		t.Fatalf("version 3 rows = %d", count)
 	}
 	var applied string
 	if err := st.db.QueryRow(`SELECT applied_at FROM schema_migrations WHERE version = 2`).Scan(&applied); err != nil {
@@ -162,18 +88,57 @@ func TestMigrationUpgradesExistingBaseline(t *testing.T) {
 	}
 
 	st := openAt(t, path)
-	ctx := context.Background()
-	repo, err := st.GetRepository(ctx, "repo-1")
-	if err != nil || repo.Owner != "contextport" || repo.Name != "handbook" {
-		t.Fatalf("baseline repository = %#v, %v", repo, err)
+	names := tableNames(t, st.db)
+	if names["repositories"] || names["publications"] {
+		t.Fatal("upgrade left GitHub tables in place")
 	}
-	pub, err := st.FindPublication(ctx, "hash-1")
-	if err != nil || pub.ID != "pub-1" || pub.TokenPrefix != "abcd12" {
-		t.Fatalf("baseline publication = %#v, %v", pub, err)
-	}
-	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files", "repositories", "publications")
-	if versions := migrationVersions(t, st.db); len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
+	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files", "audit_events")
+	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
 		t.Fatalf("versions = %v", versions)
+	}
+}
+
+func TestMigrationDropsGitHubTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "contextport.db")
+	st := openAt(t, path)
+	names := tableNames(t, st.db)
+	if names["repositories"] || names["publications"] {
+		t.Fatal("repositories or publications still exist")
+	}
+	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files", "audit_events")
+	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+		t.Fatalf("versions = %v", versions)
+	}
+	body, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0003_drop_github.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != migration0003 {
+		t.Fatal("migrations/0003_drop_github.sql drifted from the embedded migration")
+	}
+	sqlText := strings.ToLower(string(body))
+	pub := strings.Index(sqlText, "drop table if exists publications")
+	repo := strings.Index(sqlText, "drop table if exists repositories")
+	if pub < 0 || repo < 0 || pub > repo {
+		t.Fatal("0003_drop_github.sql must drop publications before repositories")
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st = openAt(t, path)
+	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[2] != 3 {
+		t.Fatalf("second open versions = %v", versions)
+	}
+	var count int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 3`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("version 3 rows = %d", count)
+	}
+	if tableNames(t, st.db)["repositories"] || tableNames(t, st.db)["publications"] {
+		t.Fatal("second open recreated GitHub tables")
 	}
 }
 
@@ -212,17 +177,24 @@ func TestOpenDoesNotReadMigrationsFromWorkingDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(migrations, "0002_workspace.sql"), []byte("CREATE TABLE cwd_migration_marker_v2 (id TEXT);\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(migrations, "0003_drop_github.sql"), []byte("CREATE TABLE cwd_migration_marker_v3 (id TEXT);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(wd) })
 
 	st := openAt(t, filepath.Join(t.TempDir(), "contextport.db"))
-	if tableNames(t, st.db)["cwd_migration_marker"] {
+	names := tableNames(t, st.db)
+	if names["cwd_migration_marker"] || names["cwd_migration_marker_v2"] || names["cwd_migration_marker_v3"] {
 		t.Fatal("Open applied SQL from the working directory")
 	}
-	requireTables(t, st.db, "repositories", "publications", "workspaces", "capabilities", "changesets", "changeset_files")
-	if versions := migrationVersions(t, st.db); len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
+	if names["repositories"] || names["publications"] {
+		t.Fatal("Open left GitHub tables in place")
+	}
+	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files")
+	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
 		t.Fatalf("versions = %v", versions)
 	}
 }

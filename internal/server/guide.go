@@ -6,9 +6,12 @@ import (
 	"path"
 	"sort"
 	"strings"
-
-	"github.com/zloeber/contextport/internal/github"
 )
+
+type guideEntry struct {
+	Path string
+	Type string
+}
 
 type guideRow struct {
 	Name  string
@@ -45,7 +48,7 @@ func cfVisitorHTTPS(value string) bool {
 	return strings.EqualFold(body.Scheme, "https")
 }
 
-func orientationPaths(entries []github.TreeEntry) []string {
+func orientationPaths(entries []guideEntry) []string {
 	blobs := map[string]struct{}{}
 	for _, entry := range entries {
 		if entry.Type == "blob" {
@@ -86,7 +89,7 @@ func architectureDoc(item string) bool {
 	return base == "architecture.md" || base == "overview.md"
 }
 
-func guideMap(entries []github.TreeEntry) ([]guideRow, bool) {
+func guideMap(entries []guideEntry) ([]guideRow, bool) {
 	type acc struct {
 		count int
 		file  bool

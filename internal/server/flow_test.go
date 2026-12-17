@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/publish"
+	"github.com/zloeber/contextport/internal/filter"
 )
 
 func TestDashboardAndGuestPublication(t *testing.T) {
@@ -33,7 +33,7 @@ func TestDashboardAndGuestPublication(t *testing.T) {
 		"repository": {"contextport/handbook"},
 		"branch":     {"main"},
 		"allow":      {""},
-		"deny":       {publish.DefaultDeny},
+		"deny":       {filter.DefaultDeny},
 	})
 	dash := get(t, client, srv.URL+"/")
 	if !strings.Contains(dash, "contextport/handbook") {
@@ -49,8 +49,11 @@ func TestDashboardAndGuestPublication(t *testing.T) {
 	if !strings.Contains(page, "contextport/handbook") || !strings.Contains(page, "Do not ask for a GitHub token.") {
 		t.Fatalf("guide = %s", page)
 	}
-	if !strings.Contains(page, "/api/tree") || !strings.Contains(page, "/api/blob") || !strings.Contains(page, "/api/commits") {
+	if !strings.Contains(page, "/api/tree") || !strings.Contains(page, "/api/blob") {
 		t.Fatalf("guide missing endpoints: %s", page)
+	}
+	if strings.Contains(page, "/api/commits") {
+		t.Fatalf("guide still advertises commits: %s", page)
 	}
 	if !strings.Contains(page, "File browser") || !strings.Contains(page, "/browse") {
 		t.Fatalf("guide missing browser link: %s", page)

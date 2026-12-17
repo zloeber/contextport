@@ -11,9 +11,7 @@ import (
 	"testing"
 
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/github"
-	"github.com/zloeber/contextport/internal/publish"
-	"github.com/zloeber/contextport/internal/secretscan"
+	"github.com/zloeber/contextport/internal/filter"
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
 )
@@ -45,7 +43,6 @@ func TestCreateLinkRejectsWhileBusy(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	h := newBaseHandler(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{
 		Store:    st,
-		Hub:      publish.New(st, github.NewDemo(), secretscan.New(secretscan.Options{ScanContent: true}), true),
 		Sessions: session.New([]byte("0123456789abcdef0123456789abcdef")),
 	})
 	srv := httptest.NewServer(h.operatorHandler())
@@ -62,7 +59,7 @@ func TestCreateLinkRejectsWhileBusy(t *testing.T) {
 		"csrf":       {csrfFrom(t, body)},
 		"repository": {"contextport/handbook"},
 		"branch":     {"main"},
-		"deny":       {publish.DefaultDeny},
+		"deny":       {filter.DefaultDeny},
 	})
 	dash := get(t, client, srv.URL+"/")
 	if !strings.Contains(dash, `data-once="link"`) {
@@ -80,7 +77,7 @@ func TestCreateLinkRejectsWhileBusy(t *testing.T) {
 	if !strings.Contains(busy, linkBusyMessage) {
 		t.Fatalf("expected busy rejection, got %s", busy)
 	}
-	pubs, err := st.ListPublications(t.Context())
+	pubs, err := st.ListCapabilities(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

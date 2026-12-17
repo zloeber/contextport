@@ -2,37 +2,22 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/github"
-	"github.com/zloeber/contextport/internal/publish"
-	"github.com/zloeber/contextport/internal/secretscan"
 	"github.com/zloeber/contextport/internal/store"
 )
-
-type failTree struct{}
-
-func (failTree) ValidateToken(context.Context) error { return nil }
-func (failTree) GetRepo(context.Context, string, string) (*github.RepoInfo, error) {
-	return &github.RepoInfo{}, nil
-}
-func (failTree) GetTree(context.Context, string, string, string) (*github.Tree, error) {
-	return nil, context.DeadlineExceeded
-}
-func (failTree) GetBlob(context.Context, string, string, string) ([]byte, error) {
-	return nil, context.DeadlineExceeded
-}
-func (failTree) GetCommits(context.Context, string, string, string) ([]github.CommitInfo, error) {
-	return nil, context.DeadlineExceeded
-}
 
 func TestGuideTreeFailureAndMissingCapability(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "contextport.db"))
@@ -40,16 +25,17 @@ func TestGuideTreeFailureAndMissingCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	repo, err := st.CreateRepository(context.Background(), "acme", "widgets", "main", "", "")
+	ws, err := st.CreateWorkspace(context.Background(), "acme/widgets", filepath.Join(t.TempDir(), "missing-root"), true, 1048576, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	const raw = "capability-token-value"
-	if _, err := st.CreatePublication(context.Background(), repo.ID, publish.HashToken(raw), raw[:6], time.Now().Add(time.Hour), time.Now()); err != nil {
+	sum := sha256.Sum256([]byte(raw))
+	now := time.Now()
+	if _, err := st.CreateCapability(context.Background(), ws.ID, hex.EncodeToString(sum[:]), raw[:6], "read", now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
-	hub := publish.New(st, failTree{}, secretscan.New(secretscan.Options{}), false)
-	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st, Hub: hub})
+	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/s/"+raw+"/", nil)
 	handler.ServeHTTP(rec, req)
@@ -80,22 +66,75 @@ func TestGuideTreeFailureAndMissingCapability(t *testing.T) {
 	}
 }
 
-func TestGuideRecordsAudit(t *testing.T) {
+func TestReadCapabilityServesLocalGuide(t *testing.T) {
+	dir := initGuideRepo(t)
 	st, err := store.Open(filepath.Join(t.TempDir(), "contextport.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	repo, err := st.CreateRepository(context.Background(), "contextport", "handbook", "main", "", "")
+	ws, err := st.CreateWorkspace(context.Background(), "local-handbook", dir, true, 1048576, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const raw = "read-capability-token-value"
+	sum := sha256.Sum256([]byte(raw))
+	now := time.Now()
+	if _, err := st.CreateCapability(context.Background(), ws.ID, hex.EncodeToString(sum[:]), raw[:6], "read", now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+raw+"/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "local-handbook") {
+		t.Fatalf("guide = %s", rec.Body.String())
+	}
+	commits := httptest.NewRecorder()
+	handler.ServeHTTP(commits, httptest.NewRequest(http.MethodGet, "/s/"+raw+"/api/commits", nil))
+	if commits.Code != http.StatusNotFound {
+		t.Fatalf("commits status = %d", commits.Code)
+	}
+
+	for _, scope := range []string{"propose", "apply"} {
+		token := scope + "-capability-token-value"
+		digest := sha256.Sum256([]byte(token))
+		if _, err := st.CreateCapability(context.Background(), ws.ID, hex.EncodeToString(digest[:]), token[:6], scope, now.Add(time.Hour), now); err != nil {
+			t.Fatal(err)
+		}
+		page := httptest.NewRecorder()
+		handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/s/"+token+"/", nil))
+		if page.Code != http.StatusNotFound {
+			t.Fatalf("%s guide status = %d", scope, page.Code)
+		}
+		browse := httptest.NewRecorder()
+		handler.ServeHTTP(browse, httptest.NewRequest(http.MethodGet, "/s/"+token+"/browse", nil))
+		if browse.Code != http.StatusNotFound {
+			t.Fatalf("%s browse status = %d", scope, browse.Code)
+		}
+	}
+}
+
+func TestGuideRecordsAudit(t *testing.T) {
+	dir := initGuideRepo(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "contextport.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ws, err := st.CreateWorkspace(context.Background(), "contextport/handbook", dir, true, 1048576, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	const raw = "capability-token-value"
-	if _, err := st.CreatePublication(context.Background(), repo.ID, publish.HashToken(raw), raw[:6], time.Now().Add(time.Hour), time.Now()); err != nil {
+	sum := sha256.Sum256([]byte(raw))
+	now := time.Now()
+	if _, err := st.CreateCapability(context.Background(), ws.ID, hex.EncodeToString(sum[:]), raw[:6], "read", now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
-	hub := publish.New(st, github.NewDemo(), secretscan.New(secretscan.Options{ScanContent: true}), true)
-	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st, Hub: hub})
+	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+raw+"/", nil))
 	if rec.Code != http.StatusOK {
@@ -108,4 +147,30 @@ func TestGuideRecordsAudit(t *testing.T) {
 	if len(events) != 1 || events[0].Action != "guide" || events[0].Path != "" {
 		t.Fatalf("audit = %#v", events)
 	}
+}
+
+func initGuideRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# ContextPort handbook\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	git("init", "-b", "main")
+	git("add", "README.md")
+	git("-c", "commit.gpgsign=false", "commit", "-m", "init")
+	return dir
 }
