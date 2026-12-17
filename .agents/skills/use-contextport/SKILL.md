@@ -14,7 +14,7 @@ The user wanted select remote context of complex private git projects brought in
 ## Fetch
 
 1. Keep the capability inside the URL. Do not commit it, write it into the repository, or repeat it in logs.
-2. Normalize the base to `https://host/s/{capability}`. Drop a trailing slash and drop anything from `/api` onward.
+2. Normalize the base to `https://host/s/{capability}`. Drop a trailing slash and drop anything from `/api` onward. The HTML at `{base}/` is a reading guide with these same three calls and a map of the tree. `{base}/browse` is the file browser for a person. Read the repository with the three API calls.
 3. `GET {base}/api/tree`. Response: `{"entries":[{"path","type","size"}]}`. `type` is `blob` or `tree`.
 4. `GET {base}/api/blob?path={url-encoded path}`. Response: `path`, `size`, `binary`, `too_large`, and `content` when the file is text under the display cap.
 5. `GET {base}/api/commits` only when history matters. Response: `{"commits":[{"sha","message","author","date"}]}`.

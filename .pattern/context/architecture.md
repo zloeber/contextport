@@ -1,6 +1,6 @@
 ---
 title: Architecture
-updated: 2026-12-14
+updated: 2026-12-16
 ---
 
 # Architecture
@@ -23,7 +23,8 @@ Outer middleware runs first: access log (capability paths redacted), security he
 |------|-----|
 | `GET /` | Operator dashboard |
 | `POST /repos`, `/publications`, scan, delete, revoke | Operator mutations, CSRF required |
-| `GET /s/{token}/` | Guest file browser |
+| `GET /s/{token}/` | Guest reading guide |
+| `GET /s/{token}/browse` | Guest file browser |
 | `GET /s/{token}/api/tree`, `/blob`, `/commits` | Guest JSON, GET only |
 | `GET /healthz`, `/readyz`, `/api/v1/health` | Process health. Readiness pings SQLite |
 | `GET /static/` | Embedded CSS, JS, and icon |
