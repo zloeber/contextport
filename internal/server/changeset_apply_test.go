@@ -349,7 +349,7 @@ func assertAppliedREADME(t *testing.T, fx workspaceFixture, rec *httptest.Respon
 
 func operatorSession(t *testing.T, fx workspaceFixture) (*http.Cookie, string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := newOperatorRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	fx.operator.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -368,7 +368,7 @@ func operatorSession(t *testing.T, fx workspaceFixture) (*http.Cookie, string) {
 }
 
 func (f workspaceFixture) postForm(handler http.Handler, path string, cookie *http.Cookie, form url.Values, token string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req := newOperatorRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if cookie != nil {
 		req.AddCookie(cookie)

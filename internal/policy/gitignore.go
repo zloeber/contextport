@@ -94,6 +94,9 @@ func pathFromBase(base, rel string) (string, bool) {
 }
 
 func matchRule(rule Rule, target string, isDir bool) bool {
+	if !boundedPattern(rule.Pattern) {
+		return false
+	}
 	if rule.DirOnly {
 		return matchDirOnly(rule, target, isDir)
 	}
@@ -151,13 +154,29 @@ func matchSegs(pat, segs []string) bool {
 	return matchSegs(pat[1:], segs[1:])
 }
 
+const (
+	maxGitignorePatternLen = 128
+	maxGitignoreStars      = 4
+)
+
+func boundedPattern(pattern string) bool {
+	return len(pattern) <= maxGitignorePatternLen && strings.Count(pattern, "*") <= maxGitignoreStars
+}
+
 func wildMatch(pat, s string) bool {
+	if !boundedPattern(pat) {
+		return false
+	}
+	return wildMatchRun(pat, s)
+}
+
+func wildMatchRun(pat, s string) bool {
 	for len(pat) > 0 {
 		switch pat[0] {
 		case '*':
 			pat = pat[1:]
 			for i := 0; ; i++ {
-				if wildMatch(pat, s[i:]) {
+				if wildMatchRun(pat, s[i:]) {
 					return true
 				}
 				if i >= len(s) || s[i] == '/' {

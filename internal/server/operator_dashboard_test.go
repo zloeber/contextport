@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zloeber/contextport/internal/capability"
+	"github.com/zloeber/contextport/internal/changeset"
 	"github.com/zloeber/contextport/internal/config"
 	"github.com/zloeber/contextport/internal/filter"
 	"github.com/zloeber/contextport/internal/session"
@@ -23,7 +24,7 @@ import (
 
 func TestDashboardOffersDirectoryAndScope(t *testing.T) {
 	handler := newTestHandler(t, config.Default())
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := newOperatorRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -206,8 +207,18 @@ func TestDashboardApproveSetsApprovedAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.ApprovedAt == nil {
-		t.Fatal("approve did not set approved_at")
+	if loaded.ApprovedAt == nil || loaded.ApprovalDigest == "" {
+		t.Fatalf("approve did not set approved_at or the digest: %+v", loaded)
+	}
+	events, err := st.ListAudit(t.Context(), 8)
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	if len(events) != 1 || events[0].Action != "approve" || events[0].WorkspaceID != rows[0].ID || events[0].PublicationID != grant.ID {
+		t.Fatalf("audit = %+v", events)
+	}
+	if strings.Contains(events[0].Path, dir) || strings.Contains(events[0].Path, raw) || strings.Contains(events[0].RemoteAddr, raw) {
+		t.Fatalf("audit stored the directory or the token: %+v", events[0])
 	}
 	after := getOperator(t, handler, cookie)
 	if strings.Contains(after, `action="`+action+`"`) {
@@ -314,6 +325,173 @@ func TestApplyScopeRejectsTTLAbove24Hours(t *testing.T) {
 	}
 }
 
+func TestDashboardApproveShowsDiff(t *testing.T) {
+	cfg := config.Default()
+	cfg.Demo = false
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Storage.DatabasePath = filepath.Join(cfg.Storage.DataDir, "contextport.db")
+	st, handler := openDashboard(t, cfg, io.Discard)
+	dir := initWorkspaceRepo(t)
+	cookie, csrf := dashboardSession(t, handler)
+	registered := postOperator(t, handler, "/workspaces", cookie, url.Values{
+		"csrf":      {csrf},
+		"directory": {dir},
+		"deny":      {filter.DefaultDeny},
+	})
+	if registered.Code != http.StatusSeeOther {
+		t.Fatalf("register status = %d", registered.Code)
+	}
+	rows, err := st.ListWorkspaces(t.Context())
+	if err != nil {
+		t.Fatalf("list workspaces: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("workspaces = %d", len(rows))
+	}
+	now := time.Now().UTC()
+	_, hash, prefix, err := capability.NewToken()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	grant, err := st.CreateCapability(t.Context(), rows[0].ID, hash, prefix, "propose", now.Add(time.Hour), now)
+	if err != nil {
+		t.Fatalf("capability: %v", err)
+	}
+	cs, err := st.CreateChangeset(t.Context(), rows[0].ID, grant.ID, now.Add(24*time.Hour), now)
+	if err != nil {
+		t.Fatalf("changeset: %v", err)
+	}
+	stager := &changeset.Stager{Store: st, DataDir: cfg.Storage.DataDir}
+	readme := readRepoFileHTTP(t, dir, "README.md")
+	if err := stager.Stage(t.Context(), rows[0], cs.ID, changeset.File{
+		Path:       "README.md",
+		Operation:  "replace",
+		BaseSHA256: hashBytes(t, readme),
+		Content:    []byte("goodbye\n"),
+	}); err != nil {
+		t.Fatalf("stage readme: %v", err)
+	}
+	secret := []byte("secret-hidden\n")
+	if err := os.WriteFile(filepath.Join(dir, "ignored.txt"), []byte("present\n"), 0o644); err != nil {
+		t.Fatalf("write ignored: %v", err)
+	}
+	if err := st.UpsertChangesetFile(t.Context(), cs.ID, "ignored.txt", "replace", hashBytes(t, []byte("present\n")), hashBytes(t, secret), int64(len(secret))); err != nil {
+		t.Fatalf("upsert ignored: %v", err)
+	}
+	staged := filepath.Join(cfg.Storage.DataDir, "staging", cs.ID, "ignored.txt")
+	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		t.Fatalf("mkdir staging: %v", err)
+	}
+	if err := os.WriteFile(staged, secret, 0o600); err != nil {
+		t.Fatalf("write staged secret: %v", err)
+	}
+	page := getOperator(t, handler, cookie)
+	if !strings.Contains(page, "README.md") || !strings.Contains(page, "replace") || !strings.Contains(page, "goodbye") {
+		t.Fatalf("approve page missing the diff: %s", page)
+	}
+	if !strings.Contains(page, `action="/changesets/`+cs.ID+`/approve"`) {
+		t.Fatalf("approve button missing: %s", page)
+	}
+	if strings.Contains(page, "secret-hidden") {
+		t.Fatalf("hidden diff was shown: %s", page)
+	}
+}
+
+func TestWriteScopeRevealOmitsGuestURL(t *testing.T) {
+	cfg := config.Default()
+	cfg.Demo = false
+	_, handler := openDashboard(t, cfg, io.Discard)
+	dir := initWorkspaceRepo(t)
+	cookie, _ := dashboardSession(t, handler)
+	registered := postOperator(t, handler, "/workspaces", cookie, url.Values{
+		"csrf":      {csrfFrom(t, getOperator(t, handler, cookie))},
+		"directory": {dir},
+		"deny":      {filter.DefaultDeny},
+	})
+	if registered.Code != http.StatusSeeOther {
+		t.Fatalf("register status = %d", registered.Code)
+	}
+	page := getOperator(t, handler, cookie)
+	id := workspaceID(t, page)
+	for _, scope := range []string{"propose", "apply"} {
+		posted := postOperator(t, handler, "/publications", cookie, url.Values{
+			"csrf":         {csrfFrom(t, page)},
+			"workspace_id": {id},
+			"scope":        {scope},
+			"ttl":          {"1h"},
+		})
+		if posted.Code != http.StatusSeeOther {
+			t.Fatalf("%s status = %d", scope, posted.Code)
+		}
+		body := dashboardAfter(t, handler, cookie, posted)
+		if strings.Contains(body, "/s/") {
+			t.Fatalf("%s html contains a /s/ url: %s", scope, body)
+		}
+		if !strings.Contains(body, "Authorization: Bearer ") || !strings.Contains(body, "/api/v1") {
+			t.Fatalf("%s reveal = %s", scope, body)
+		}
+		page = body
+	}
+	posted := postOperator(t, handler, "/publications", cookie, url.Values{
+		"csrf":         {csrfFrom(t, page)},
+		"workspace_id": {id},
+		"scope":        {"read"},
+		"ttl":          {"1h"},
+	})
+	body := dashboardAfter(t, handler, cookie, posted)
+	if !strings.Contains(body, "/s/") {
+		t.Fatalf("read reveal missing /s/ url: %s", body)
+	}
+}
+
+func TestDashboardRejectsDataDirInsideWorkspace(t *testing.T) {
+	dir := initWorkspaceRepo(t)
+	cfg := config.Default()
+	cfg.Demo = false
+	cfg.Storage.DataDir = filepath.Join(dir, "nested-data")
+	cfg.Storage.DatabasePath = filepath.Join(cfg.Storage.DataDir, "contextport.db")
+	st, handler := openDashboard(t, cfg, io.Discard)
+	cookie, csrf := dashboardSession(t, handler)
+	posted := postOperator(t, handler, "/workspaces", cookie, url.Values{
+		"csrf":      {csrf},
+		"directory": {dir},
+	})
+	if posted.Code != http.StatusSeeOther {
+		t.Fatalf("register status = %d", posted.Code)
+	}
+	body := dashboardAfter(t, handler, cookie, posted)
+	if !strings.Contains(body, "data directory must be outside the workspace") {
+		t.Fatalf("body = %s", body)
+	}
+	if strings.Contains(body, dir) || strings.Contains(body, cfg.Storage.DataDir) || strings.Contains(body, cfg.Storage.DatabasePath) {
+		t.Fatalf("error contains a path: %s", body)
+	}
+	rows, err := st.ListWorkspaces(t.Context())
+	if err != nil {
+		t.Fatalf("list workspaces: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("workspaces = %+v", rows)
+	}
+}
+
+func dashboardAfter(t *testing.T, handler http.Handler, session *http.Cookie, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	req := newOperatorRequest(http.MethodGet, "/", nil)
+	if session != nil {
+		req.AddCookie(session)
+	}
+	for _, cookie := range rec.Result().Cookies() {
+		req.AddCookie(cookie)
+	}
+	out := httptest.NewRecorder()
+	handler.ServeHTTP(out, req)
+	if out.Code != http.StatusOK {
+		t.Fatalf("dashboard status = %d", out.Code)
+	}
+	return out.Body.String()
+}
+
 func openDashboard(t *testing.T, cfg config.Config, log io.Writer) (*store.Store, http.Handler) {
 	t.Helper()
 	if log == nil {
@@ -333,7 +511,7 @@ func openDashboard(t *testing.T, cfg config.Config, log io.Writer) (*store.Store
 
 func dashboardSession(t *testing.T, handler http.Handler) (*http.Cookie, string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := newOperatorRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -353,7 +531,7 @@ func dashboardSession(t *testing.T, handler http.Handler) (*http.Cookie, string)
 
 func getOperator(t *testing.T, handler http.Handler, cookie *http.Cookie) string {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := newOperatorRequest(http.MethodGet, "/", nil)
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -367,7 +545,7 @@ func getOperator(t *testing.T, handler http.Handler, cookie *http.Cookie) string
 
 func postOperator(t *testing.T, handler http.Handler, path string, cookie *http.Cookie, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req := newOperatorRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if cookie != nil {
 		req.AddCookie(cookie)

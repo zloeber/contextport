@@ -46,11 +46,18 @@ type pubView struct {
 	Status  string
 }
 
+type changeFileView struct {
+	Path      string
+	Operation string
+	Diff      string
+}
+
 type changeView struct {
 	ID            string
 	Label         string
 	Status        string
 	NeedsApproval bool
+	Files         []changeFileView
 }
 
 type auditView struct {
@@ -71,6 +78,8 @@ type dashboardPage struct {
 	Error         string
 	Notice        string
 	RevealURL     string
+	RevealBearer  string
+	RevealAPI     string
 	Repos         []repoView
 	Pubs          []pubView
 	Changes       []changeView
@@ -159,7 +168,14 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		Demo:         h.cfg.Demo,
 		LoopbackOpen: h.openOperator(),
 		DefaultDeny:  filter.DefaultDeny,
-		RevealURL:    h.consumeReveal(w, r),
+	}
+	if scope, token := h.consumeReveal(w, r); token != "" {
+		if scope == "propose" || scope == "apply" {
+			page.RevealBearer = "Authorization: Bearer " + token
+			page.RevealAPI = h.apiBase(r)
+		} else {
+			page.RevealURL = h.publicURL(r, token)
+		}
 	}
 	if flash.Level == "error" {
 		page.Error = flash.Text
@@ -198,9 +214,11 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	names := map[string]string{}
+	byID := map[string]store.Workspace{}
 	for _, ws := range workspaces {
 		page.Repos = append(page.Repos, toRepoView(r, ws))
 		names[ws.ID] = ws.Name
+		byID[ws.ID] = ws
 	}
 	for _, grant := range caps {
 		page.Pubs = append(page.Pubs, toPubView(grant, names[grant.WorkspaceID], now))
@@ -210,12 +228,18 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		page.Changes = append(page.Changes, changeView{
+		view := changeView{
 			ID:            cs.ID,
 			Label:         label,
 			Status:        cs.Status,
 			NeedsApproval: cs.ApprovedAt == nil && cs.AppliedAt == nil && cs.Status != "applied",
-		})
+		}
+		if view.NeedsApproval {
+			if ws, ok := byID[cs.WorkspaceID]; ok {
+				view.Files = h.changeFiles(r, ws, cs.ID)
+			}
+		}
+		page.Changes = append(page.Changes, view)
 	}
 	for _, event := range events {
 		page.Audit = append(page.Audit, auditView{
@@ -272,6 +296,10 @@ func (h *handler) chooseWorkspaceRoot(r *http.Request) (root, name string, remov
 		if matErr != nil {
 			return "", "", false, matErr
 		}
+		if err := workspace.DataOutside(dir, h.cfg.Storage.DataDir, h.cfg.Storage.DatabasePath); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", "", false, err
+		}
 		return dir, demo.Name, true, nil
 	}
 	cleaned := filepath.Clean(raw)
@@ -285,6 +313,9 @@ func (h *handler) chooseWorkspaceRoot(r *http.Request) (root, name string, remov
 	}
 	if _, inspectErr := workspace.Inspect(r.Context(), abs); inspectErr != nil {
 		return "", "", false, errNotWorkTree
+	}
+	if err := workspace.DataOutside(abs, h.cfg.Storage.DataDir, h.cfg.Storage.DatabasePath); err != nil {
+		return "", "", false, err
 	}
 	return abs, filepath.Base(abs), false, nil
 }
@@ -303,6 +334,8 @@ func workspaceRootMessage(err error) string {
 		return "That path is not a directory."
 	case errors.Is(err, errNotWorkTree):
 		return "That directory is not a git working tree."
+	case errors.Is(err, workspace.ErrDataInside):
+		return workspace.ErrDataInside.Error()
 	default:
 		return cleanError(err)
 	}
@@ -413,8 +446,12 @@ func (h *handler) createPublication(w http.ResponseWriter, r *http.Request) {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	h.setReveal(w, r, raw)
-	h.redirect(w, r, "notice", "Link created. Copy it now. It will not be shown again.")
+	h.setReveal(w, r, scope, raw)
+	if scope == "read" {
+		h.redirect(w, r, "notice", "Link created. Copy it now. It will not be shown again.")
+		return
+	}
+	h.redirect(w, r, "notice", "Credential created. Copy it now. It will not be shown again.")
 }
 
 func (h *handler) revoke(w http.ResponseWriter, r *http.Request) {
@@ -452,10 +489,12 @@ func (h *handler) changesetApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if err := h.store.ApproveChangeset(r.Context(), r.PathValue("id"), time.Now()); err != nil {
+	cs, err := h.store.ApproveChangeset(r.Context(), r.PathValue("id"), time.Now())
+	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
+	h.recordAudit(r, cs.WorkspaceID, cs.CapabilityID, "approve", "")
 	h.redirect(w, r, "notice", "Change set approved.")
 }
 
@@ -505,6 +544,21 @@ func (h *handler) renderStatus(w http.ResponseWriter, status int, name string, d
 	if err := h.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		h.logger.Error("template render failed", "error", err, "template", name)
 	}
+}
+
+func (h *handler) changeFiles(r *http.Request, ws store.Workspace, id string) []changeFileView {
+	files, err := h.stager().ApprovalPreview(r.Context(), ws, id)
+	if err != nil {
+		return nil
+	}
+	out := make([]changeFileView, 0, len(files))
+	for _, file := range files {
+		if filepath.IsAbs(file.Path) {
+			continue
+		}
+		out = append(out, changeFileView{Path: file.Path, Operation: file.Operation, Diff: file.Diff})
+	}
+	return out
 }
 
 func toRepoView(r *http.Request, ws store.Workspace) repoView {

@@ -41,9 +41,10 @@ var ErrHidden = errors.New("not found")
 
 // Stager stores change-set bytes under DataDir and metadata in Store.
 type Stager struct {
-	Store   *store.Store
-	DataDir string
-	Now     func() time.Time
+	Store                  *store.Store
+	DataDir                string
+	Now                    func() time.Time
+	AllowVCSMetadataWrites bool
 }
 
 // File is one staged create or replace.
@@ -120,6 +121,12 @@ func (s *Stager) Create(ctx context.Context, workspaceID, capabilityID string, t
 // Stage writes one file under the staging directory. The work tree is not modified.
 // A repeated path replaces the staged copy. Hash mismatches are left for Validate.
 func (s *Stager) Stage(ctx context.Context, ws store.Workspace, id string, file File) error {
+	unlock := lockWorkspace(ws.ID)
+	defer unlock()
+	return s.stageUnlocked(ctx, ws, id, file)
+}
+
+func (s *Stager) stageUnlocked(ctx context.Context, ws store.Workspace, id string, file File) error {
 	cs, err := s.changeset(ctx, ws.ID, id)
 	if err != nil {
 		return err
@@ -148,7 +155,7 @@ func (s *Stager) Stage(ctx context.Context, ws store.Workspace, id string, file 
 		return err
 	}
 	if cs.Status != "open" {
-		if err := s.Store.UpdateChangesetStatus(ctx, cs.ID, ws.ID, "open", "", s.now()); err != nil {
+		if err := s.Store.UpdateChangesetStatus(ctx, cs.ID, ws.ID, "open", "", "", s.now()); err != nil {
 			return err
 		}
 	}
@@ -158,6 +165,12 @@ func (s *Stager) Stage(ctx context.Context, ws store.Workspace, id string, file 
 // Validate rechecks every staged file. A replace whose base_sha256 does not
 // match the current bytes returns *Conflict and does not write the work tree.
 func (s *Stager) Validate(ctx context.Context, ws store.Workspace, id string) error {
+	unlock := lockWorkspace(ws.ID)
+	defer unlock()
+	return s.validateUnlocked(ctx, ws, id)
+}
+
+func (s *Stager) validateUnlocked(ctx context.Context, ws store.Workspace, id string) error {
 	cs, err := s.changeset(ctx, ws.ID, id)
 	if err != nil {
 		return err
@@ -187,7 +200,7 @@ func (s *Stager) Validate(ctx context.Context, ws store.Workspace, id string) er
 			return err
 		}
 	}
-	return s.Store.UpdateChangesetStatus(ctx, cs.ID, ws.ID, "validated", "", s.now())
+	return s.Store.UpdateChangesetStatus(ctx, cs.ID, ws.ID, "validated", "", "", s.now())
 }
 
 // Diff returns a unified diff of the current bytes and the staged bytes.
@@ -231,6 +244,12 @@ func (s *Stager) Diff(ctx context.Context, ws store.Workspace, id string) (strin
 
 // Delete removes the change-set row and its staging directory.
 func (s *Stager) Delete(ctx context.Context, workspaceID, id string) error {
+	unlock := lockWorkspace(workspaceID)
+	defer unlock()
+	return s.deleteUnlocked(ctx, workspaceID, id)
+}
+
+func (s *Stager) deleteUnlocked(ctx context.Context, workspaceID, id string) error {
 	if _, err := s.changeset(ctx, workspaceID, id); err != nil {
 		return err
 	}
@@ -300,6 +319,9 @@ func (s *Stager) inspect(ws store.Workspace, file File, checkHash bool) (inspect
 	if err != nil || unsafePath(rel) {
 		return inspected{}, &Rejection{Code: "clean"}
 	}
+	if err := rejectVCSMetadata(rel, s.AllowVCSMetadataWrites); err != nil {
+		return inspected{}, err
+	}
 	base := ""
 	if file.Operation == "replace" {
 		if !validSHA256(file.BaseSHA256) {
@@ -363,6 +385,17 @@ func (s *Stager) inspect(ws store.Workspace, file File, checkHash bool) (inspect
 		}
 	}
 	return inspected{rel: rel, base: base}, nil
+}
+
+func rejectVCSMetadata(rel string, allow bool) error {
+	if policy.MandatoryDeny(rel) {
+		return &Rejection{Code: "mandatory-deny", Path: rel}
+	}
+	base := path.Base(rel)
+	if !allow && (strings.EqualFold(base, ".gitignore") || strings.EqualFold(base, ".gitattributes")) {
+		return &Rejection{Code: "vcs-metadata", Path: rel}
+	}
+	return nil
 }
 
 func policyCode(err error) string {

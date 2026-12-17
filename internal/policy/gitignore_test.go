@@ -1,6 +1,10 @@
 package policy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestParseGitignoreStarLog(t *testing.T) {
 	rules := ParseGitignore("", "*.log\n")
@@ -253,6 +257,18 @@ func TestGitignoreNegationCannotReincludeExcludedParent(t *testing.T) {
 	}
 	if !Ignored(directory, "node_modules", true) {
 		t.Fatalf("expected directory node_modules to stay ignored")
+	}
+}
+
+func TestNestedStarPatternDoesNotExplode(t *testing.T) {
+	rules := ParseGitignore("", "*a*a*a*a*b\n")
+	target := strings.Repeat("a", 32)
+	start := time.Now()
+	if Ignored(rules, target, false) {
+		t.Fatalf("pathological pattern matched %q", target)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("nested-star match took %s", elapsed)
 	}
 }
 

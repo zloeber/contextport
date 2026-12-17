@@ -22,6 +22,37 @@ import (
 	"github.com/zloeber/contextport/internal/store"
 )
 
+func TestWriteScopeReadRecordsAudit(t *testing.T) {
+	readFX := newWorkspaceFixture(t, "read")
+	readRec := readFX.get(readFX.operator, "/api/v1/blob?path=README.md", readFX.token)
+	if readRec.Code != http.StatusOK {
+		t.Fatalf("read blob status = %d", readRec.Code)
+	}
+	readEvents, err := readFX.st.ListAudit(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	if len(readEvents) != 0 {
+		t.Fatalf("read scope audited a bearer read: %+v", readEvents)
+	}
+
+	fx := newWorkspaceFixture(t, "propose")
+	rec := fx.get(fx.operator, "/api/v1/blob?path=README.md", fx.token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("propose blob status = %d body = %s", rec.Code, redactWorkspace(rec.Body.String(), fx))
+	}
+	events, err := fx.st.ListAudit(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	if len(events) != 1 || events[0].Action != "read" || events[0].WorkspaceID != fx.ws.ID || events[0].Path != "README.md" {
+		t.Fatalf("audit = %+v", events)
+	}
+	if strings.Contains(events[0].Path, fx.root) || strings.Contains(events[0].Path, fx.token) || strings.Contains(events[0].Path, "hello") {
+		t.Fatalf("audit stored the root, token, or file bytes: %+v", events[0])
+	}
+}
+
 func TestWorkspaceReadTreeAndBlob(t *testing.T) {
 	fx := newWorkspaceFixture(t, "read")
 
@@ -782,7 +813,7 @@ func (f workspaceFixture) send(handler http.Handler, method, path, token string,
 	} else {
 		body = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequest(method, path, body)
+	req := newOperatorRequest(method, path, body)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -804,7 +835,7 @@ func readRepoFileHTTP(t *testing.T, dir, name string) []byte {
 }
 
 func (f workspaceFixture) get(handler http.Handler, path, token string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := newOperatorRequest(http.MethodGet, path, nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

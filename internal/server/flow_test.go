@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -14,9 +13,11 @@ import (
 )
 
 func TestDashboardAndGuestPublication(t *testing.T) {
-	handler := newTestHandler(t, config.Default())
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	cfg := config.Default()
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
+	handler := newTestHandler(t, cfg)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -98,9 +99,10 @@ func TestDashboardAndGuestPublication(t *testing.T) {
 func TestOperatorLogin(t *testing.T) {
 	cfg := config.Default()
 	cfg.OperatorToken = "desk-token"
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
 	handler := newTestHandler(t, cfg)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -129,9 +131,11 @@ func TestOperatorLogin(t *testing.T) {
 }
 
 func TestBlockedPublication(t *testing.T) {
-	handler := newTestHandler(t, config.Default())
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	cfg := config.Default()
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
+	handler := newTestHandler(t, cfg)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)

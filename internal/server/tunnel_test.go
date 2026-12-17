@@ -76,7 +76,7 @@ func TestTunnelRoutesWithoutControllerAreNotFound(t *testing.T) {
 	cfg := config.Default()
 	cfg.Tunnel.Mode = config.TunnelQuick
 	handler := newTunnelHandler(t, cfg, nil)
-	req := httptest.NewRequest(http.MethodPost, "/tunnel/start", strings.NewReader("csrf=x"))
+	req := newOperatorRequest(http.MethodPost, "/tunnel/start", strings.NewReader("csrf=x"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -87,14 +87,14 @@ func TestTunnelRoutesWithoutControllerAreNotFound(t *testing.T) {
 
 func TestTunnelOffHidesControls(t *testing.T) {
 	handler := newTestHandler(t, config.Default())
-	req := httptest.NewRequest(http.MethodPost, "/tunnel/start", strings.NewReader(""))
+	req := newOperatorRequest(http.MethodPost, "/tunnel/start", strings.NewReader(""))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("start status = %d", rec.Code)
 	}
-	page := httptest.NewRequest(http.MethodGet, "/", nil)
+	page := newOperatorRequest(http.MethodGet, "/", nil)
 	pageRec := httptest.NewRecorder()
 	handler.ServeHTTP(pageRec, page)
 	if strings.Contains(pageRec.Body.String(), "Tunnel") {
@@ -114,9 +114,10 @@ func TestRevealUsesTunnelOrigin(t *testing.T) {
 	if st := ctrl.Start(context.Background()); !st.Running {
 		t.Fatalf("start = %#v", st)
 	}
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
 	handler := newTunnelHandler(t, cfg, ctrl)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -167,9 +168,10 @@ func TestTunnelStartReportsMissingBinary(t *testing.T) {
 	ctrl := tunnel.NewController(cfg.Tunnel, "http://127.0.0.1:8081", func(context.Context, config.TunnelConfig, string) (tunnel.Tunnel, error) {
 		return nil, errors.New(tunnel.ErrNotInstalled)
 	})
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
 	handler := newTunnelHandler(t, cfg, ctrl)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)

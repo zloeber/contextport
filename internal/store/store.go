@@ -26,6 +26,7 @@ var (
 
 type AuditEvent struct {
 	ID            int64
+	WorkspaceID   string
 	PublicationID string
 	Action        string
 	Path          string
@@ -67,16 +68,17 @@ func (c Capability) Status(now time.Time) string {
 }
 
 type Changeset struct {
-	ID           string
-	WorkspaceID  string
-	CapabilityID string
-	Status       string
-	CreatedAt    time.Time
-	ExpiresAt    time.Time
-	ValidatedAt  *time.Time
-	ApprovedAt   *time.Time
-	AppliedAt    *time.Time
-	Error        string
+	ID             string
+	WorkspaceID    string
+	CapabilityID   string
+	Status         string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	ValidatedAt    *time.Time
+	ApprovedAt     *time.Time
+	AppliedAt      *time.Time
+	Error          string
+	ApprovalDigest string
 }
 
 type ChangesetFile struct {
@@ -121,10 +123,10 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
-func (s *Store) AddAudit(ctx context.Context, publicationID, action, path, remote string, at time.Time) error {
+func (s *Store) AddAudit(ctx context.Context, workspaceID, publicationID, action, path, remote string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO audit_events (publication_id, action, path, remote_addr, created_at)
-		VALUES (?, ?, ?, ?, ?)`, publicationID, action, path, remote, formatTime(at.UTC()))
+		INSERT INTO audit_events (workspace_id, publication_id, action, path, remote_addr, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, workspaceID, publicationID, action, path, remote, formatTime(at.UTC()))
 	return err
 }
 
@@ -133,7 +135,7 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEvent, error) 
 		limit = 12
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.id, a.publication_id, a.action, a.path, a.remote_addr, a.created_at, COALESCE(c.token_prefix, '')
+		SELECT a.id, a.workspace_id, a.publication_id, a.action, a.path, a.remote_addr, a.created_at, COALESCE(c.token_prefix, '')
 		FROM audit_events a
 		LEFT JOIN capabilities c ON c.id = a.publication_id
 		ORDER BY a.id DESC
@@ -146,7 +148,7 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEvent, error) 
 	for rows.Next() {
 		var event AuditEvent
 		var created string
-		if err := rows.Scan(&event.ID, &event.PublicationID, &event.Action, &event.Path, &event.RemoteAddr, &created, &event.TokenPrefix); err != nil {
+		if err := rows.Scan(&event.ID, &event.WorkspaceID, &event.PublicationID, &event.Action, &event.Path, &event.RemoteAddr, &created, &event.TokenPrefix); err != nil {
 			return nil, err
 		}
 		ts, err := parseTime(created)
@@ -355,7 +357,7 @@ func (s *Store) ListChangesetFiles(ctx context.Context, changesetID string) ([]C
 
 func (s *Store) ListChangesets(ctx context.Context) ([]Changeset, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error
+		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest
 		FROM changesets ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -374,7 +376,7 @@ func (s *Store) ListChangesets(ctx context.Context) ([]Changeset, error) {
 
 func (s *Store) GetChangeset(ctx context.Context, id, workspaceID string) (Changeset, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error
+		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest
 		FROM changesets WHERE id = ? AND workspace_id = ?`, id, workspaceID)
 	cs, err := scanChangeset(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -400,27 +402,34 @@ func (s *Store) SetChangesetFileResult(ctx context.Context, changesetID, path, r
 	return nil
 }
 
-func (s *Store) ApproveChangeset(ctx context.Context, id string, at time.Time) error {
+func (s *Store) ApproveChangeset(ctx context.Context, id string, at time.Time) (Changeset, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error
+		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest
 		FROM changesets WHERE id = ?`, id)
 	cs, err := scanChangeset(row)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
+		return Changeset{}, ErrNotFound
 	}
 	if err != nil {
-		return err
+		return Changeset{}, err
 	}
 	if !cs.ExpiresAt.After(at) {
-		return ErrNotFound
+		return Changeset{}, ErrNotFound
 	}
 	if cs.Status == "applied" || cs.AppliedAt != nil {
-		return fmt.Errorf("changeset is already applied")
+		return Changeset{}, fmt.Errorf("changeset is already applied")
 	}
-	return s.UpdateChangesetStatus(ctx, cs.ID, cs.WorkspaceID, "approved", "", at)
+	files, err := s.ListChangesetFiles(ctx, cs.ID)
+	if err != nil {
+		return Changeset{}, err
+	}
+	if err := s.UpdateChangesetStatus(ctx, cs.ID, cs.WorkspaceID, "approved", "", DigestFiles(files), at); err != nil {
+		return Changeset{}, err
+	}
+	return s.GetChangeset(ctx, cs.ID, cs.WorkspaceID)
 }
 
-func (s *Store) UpdateChangesetStatus(ctx context.Context, id, workspaceID, status, errText string, at time.Time) error {
+func (s *Store) UpdateChangesetStatus(ctx context.Context, id, workspaceID, status, errText, digest string, at time.Time) error {
 	stamp := formatTime(at.UTC())
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE changesets
@@ -428,11 +437,13 @@ func (s *Store) UpdateChangesetStatus(ctx context.Context, id, workspaceID, stat
 			error = ?,
 			validated_at = CASE WHEN ? = 'validated' THEN ? ELSE validated_at END,
 			approved_at = CASE WHEN ? = 'approved' THEN ? WHEN ? = 'open' THEN NULL ELSE approved_at END,
+			approval_digest = CASE WHEN ? = 'approved' THEN ? WHEN ? = 'open' THEN NULL ELSE approval_digest END,
 			applied_at = CASE WHEN ? = 'applied' THEN ? ELSE applied_at END
 		WHERE id = ? AND workspace_id = ?`,
 		status, errText,
 		status, stamp,
 		status, stamp, status,
+		status, digest, status,
 		status, stamp,
 		id, workspaceID)
 	if err != nil {
@@ -522,9 +533,10 @@ func scanChangeset(row rowScanner) (Changeset, error) {
 	var cs Changeset
 	var created, expires string
 	var validated, approved, applied sql.NullString
+	var digest sql.NullString
 	if err := row.Scan(
 		&cs.ID, &cs.WorkspaceID, &cs.CapabilityID, &cs.Status, &created, &expires,
-		&validated, &approved, &applied, &cs.Error,
+		&validated, &approved, &applied, &cs.Error, &digest,
 	); err != nil {
 		return Changeset{}, err
 	}
@@ -543,6 +555,9 @@ func scanChangeset(row rowScanner) (Changeset, error) {
 	}
 	if cs.AppliedAt, err = parseNullTime(applied); err != nil {
 		return Changeset{}, err
+	}
+	if digest.Valid {
+		cs.ApprovalDigest = digest.String
 	}
 	return cs, nil
 }

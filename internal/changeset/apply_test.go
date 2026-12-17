@@ -1,6 +1,7 @@
 package changeset
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -66,6 +67,7 @@ func TestApplyRollbackRestoresTheFirstFile(t *testing.T) {
 	if !bytesEqual(t, originalNotes, []byte("package notes\n")) {
 		t.Fatalf("fixture notes changed before the test")
 	}
+	assertApplyAudit(t, fx, "rollback")
 	assertNoApplyDebris(t, fx.root)
 }
 
@@ -190,6 +192,7 @@ func TestApplyScopeFromValidated(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(fx.data, "staging", cs.ID)); !os.IsNotExist(statErr) {
 		t.Fatalf("staging dir remains: %v", statErr)
 	}
+	assertApplyAudit(t, fx, "apply")
 	assertNoApplyDebris(t, fx.root)
 }
 
@@ -459,17 +462,134 @@ func stagePair(t *testing.T, fx stageFixture, left, right, leftBody, rightBody s
 	return cs
 }
 
+func TestRestageClearsApprovalDigest(t *testing.T) {
+	fx := newStageFixture(t)
+	original := readRepoFile(t, fx.root, "README.md")
+	cs := fx.open(t, time.Hour)
+	stageReplace(t, fx, cs.ID, "README.md", "goodbye\n")
+	if err := fx.stager.Validate(t.Context(), fx.ws, cs.ID); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	approveChangeset(t, fx, cs.ID)
+	stageReplace(t, fx, cs.ID, "README.md", "other\n")
+	loaded, err := fx.st.GetChangeset(t.Context(), cs.ID, fx.ws.ID)
+	if err != nil {
+		t.Fatalf("get changeset: %v", err)
+	}
+	if loaded.Status != "open" || loaded.ApprovedAt != nil || loaded.ApprovalDigest != "" {
+		t.Fatalf("restaged changeset = %+v", loaded)
+	}
+	if !bytesEqual(t, readRepoFile(t, fx.root, "README.md"), original) {
+		t.Fatalf("restage wrote README.md")
+	}
+}
+
+func TestApplyProposeRejectsStagedBytesReplacedAfterApproval(t *testing.T) {
+	fx := newStageFixture(t)
+	original := readRepoFile(t, fx.root, "README.md")
+	cs := fx.open(t, time.Hour)
+	stageReplace(t, fx, cs.ID, "README.md", "goodbye\n")
+	if err := fx.stager.Validate(t.Context(), fx.ws, cs.ID); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	approveChangeset(t, fx, cs.ID)
+	smuggled := []byte("smuggled\n")
+	dir, err := fx.stager.stagingDir(cs.ID)
+	if err != nil {
+		t.Fatalf("staging dir: %v", err)
+	}
+	dest, err := stagedPath(dir, "README.md")
+	if err != nil {
+		t.Fatalf("staged path: %v", err)
+	}
+	if err := os.WriteFile(dest, smuggled, 0o600); err != nil {
+		t.Fatalf("overwrite staged file: %v", err)
+	}
+	if err := fx.st.UpsertChangesetFile(t.Context(), cs.ID, "README.md", "replace", sumHex(original), sumHex(smuggled), int64(len(smuggled))); err != nil {
+		t.Fatalf("update staged record: %v", err)
+	}
+	_, err = fx.stager.Apply(t.Context(), fx.ws, cs.ID, "propose")
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("apply err = %v", err)
+	}
+	if !bytesEqual(t, readRepoFile(t, fx.root, "README.md"), original) {
+		t.Fatalf("propose apply wrote README.md after the staged bytes changed")
+	}
+}
+
+func TestStageAndApplyShareTheWorkspaceLock(t *testing.T) {
+	fx := newStageFixture(t)
+	resetApplyHooks(t)
+	approved := "package notes\nfunc Applied() {}\n"
+	cs := stagePair(t, fx, "README.md", "notes/a.go", "goodbye\n", approved)
+	approveChangeset(t, fx, cs.ID)
+	stageDone := make(chan error, 1)
+	started := make(chan struct{})
+	var once sync.Once
+	applyHook.setAfterRename(func(rel string) {
+		if rel != "README.md" {
+			return
+		}
+		once.Do(func() {
+			go func() {
+				close(started)
+				stageDone <- fx.stager.Stage(context.Background(), fx.ws, cs.ID, File{
+					Path:       "notes/a.go",
+					Operation:  "replace",
+					BaseSHA256: sumHex([]byte("package notes\n")),
+					Content:    []byte("package notes\nfunc Sneaked() {}\n"),
+				})
+			}()
+			<-started
+			select {
+			case err := <-stageDone:
+				t.Fatalf("stage finished while apply held the lock: %v", err)
+			case <-time.After(200 * time.Millisecond):
+			}
+		})
+	})
+	if _, err := fx.stager.Apply(t.Context(), fx.ws, cs.ID, "propose"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	notes := readRepoFile(t, fx.root, "notes/a.go")
+	if !bytesEqual(t, notes, []byte(approved)) || strings.Contains(string(notes), "Sneaked") {
+		t.Fatalf("notes/a.go = %q", notes)
+	}
+	select {
+	case err := <-stageDone:
+		if err != nil {
+			t.Fatalf("stage after apply: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("stage did not finish after apply released the lock")
+	}
+}
+
+func assertApplyAudit(t *testing.T, fx stageFixture, action string) {
+	t.Helper()
+	events, err := fx.st.ListAudit(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	if len(events) != 1 || events[0].Action != action || events[0].WorkspaceID != fx.ws.ID || events[0].PublicationID != fx.cap.ID {
+		t.Fatalf("audit = %+v", events)
+	}
+	if events[0].Path != "" || strings.Contains(events[0].Path, fx.root) || strings.Contains(events[0].RemoteAddr, "goodbye") {
+		t.Fatalf("audit stored a path, root, or file bytes: %+v", events[0])
+	}
+}
+
 func approveChangeset(t *testing.T, fx stageFixture, id string) {
 	t.Helper()
-	if err := fx.st.UpdateChangesetStatus(t.Context(), id, fx.ws.ID, "approved", "", time.Now().UTC()); err != nil {
+	if _, err := fx.st.ApproveChangeset(t.Context(), id, time.Now().UTC()); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	loaded, err := fx.st.GetChangeset(t.Context(), id, fx.ws.ID)
 	if err != nil {
 		t.Fatalf("get changeset: %v", err)
 	}
-	if loaded.ApprovedAt == nil {
-		t.Fatal("approved_at was not set")
+	if loaded.ApprovedAt == nil || loaded.ApprovalDigest == "" {
+		t.Fatalf("approved changeset = %+v", loaded)
 	}
 }
 

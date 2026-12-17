@@ -53,6 +53,29 @@ func TestLoadOverrideAndValidation(t *testing.T) {
 	}
 }
 
+func TestAllowVCSMetadataWrites(t *testing.T) {
+	t.Setenv("CONTEXTPORT_ALLOW_VCS_METADATA_WRITES", "1")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.AllowVCSMetadataWrites {
+		t.Fatalf("AllowVCSMetadataWrites = false")
+	}
+	t.Setenv("CONTEXTPORT_ALLOW_VCS_METADATA_WRITES", "0")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.AllowVCSMetadataWrites {
+		t.Fatalf("AllowVCSMetadataWrites stayed on")
+	}
+	t.Setenv("CONTEXTPORT_ALLOW_VCS_METADATA_WRITES", "maybe")
+	if _, err := Load(); err == nil {
+		t.Fatalf("expected invalid boolean to fail")
+	}
+}
+
 func TestInvalidLogLevel(t *testing.T) {
 	t.Setenv("CONTEXTPORT_LOG_LEVEL", "verbose")
 	if _, err := Load(); err == nil {

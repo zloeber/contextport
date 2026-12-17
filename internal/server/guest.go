@@ -94,7 +94,7 @@ func (h *handler) guestGuide(w http.ResponseWriter, r *http.Request) {
 	}
 	page.Map, page.MapRest = guideMap(guideEntries)
 	page.MapEmpty = len(guideEntries) == 0
-	_ = h.store.AddAudit(r.Context(), grant.ID, "guide", "", r.RemoteAddr, time.Now())
+	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "guide", "", r.RemoteAddr, time.Now())
 	h.render(w, "guide", page)
 }
 
@@ -130,7 +130,7 @@ func (h *handler) guestTree(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range entries {
 		items = append(items, treeItem{Path: entry.Path, Type: guestEntryType(entry.Type), Size: int(entry.Size)})
 	}
-	_ = h.store.AddAudit(r.Context(), grant.ID, "tree", "", r.RemoteAddr, time.Now())
+	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "tree", "", r.RemoteAddr, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{"entries": items})
 }
 
@@ -154,7 +154,7 @@ func (h *handler) guestBlob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "file could not be read"})
 		return
 	}
-	_ = h.store.AddAudit(r.Context(), grant.ID, "view", file.Path, r.RemoteAddr, time.Now())
+	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "view", file.Path, r.RemoteAddr, time.Now())
 	writeJSON(w, http.StatusOK, blobResponse{
 		Path:    file.Path,
 		Size:    int(file.Size),

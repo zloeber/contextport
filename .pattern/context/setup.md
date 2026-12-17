@@ -40,6 +40,7 @@ A released binary is installed with `sh install.sh`. It fetches `https://github.
 | `CONTEXTPORT_DEMO` | `false` | `true` creates a temporary Git tree with the handbook and registers it |
 | `CONTEXTPORT_SCAN_CONTENT` | `true` | Content rules during scan and publish |
 | `CONTEXTPORT_HONOR_GITIGNORE` | `true` | Last matching gitignore rule wins. It cannot revive a mandatory deny |
+| `CONTEXTPORT_ALLOW_VCS_METADATA_WRITES` | off | `1` allows create and replace of `.gitignore` and `.gitattributes`. Mandatory deny still wins |
 | `CONTEXTPORT_TUNNEL` | `off` | `off`, `quick`, or `named`. Empty string fails `Validate` |
 | `CONTEXTPORT_TUNNEL_TOKEN` | empty | Required for `named`. Not logged |
 | `CONTEXTPORT_TUNNEL_HOSTNAME` | empty | Required for `named`. DNS name, no scheme or path |

@@ -125,13 +125,21 @@ func (s *Stager) Apply(ctx context.Context, ws store.Workspace, id, scope string
 	if err := allowApply(cs, scope); err != nil {
 		return Result{}, err
 	}
-	if err := s.Validate(ctx, ws, id); err != nil {
+	if err := s.validateUnlocked(ctx, ws, id); err != nil {
 		return Result{}, err
 	}
 	plan, diff, err := s.plan(ctx, ws, id)
 	if err != nil {
 		return Result{}, err
 	}
+	fresh, err := s.changeset(ctx, ws.ID, id)
+	if err != nil {
+		return Result{}, err
+	}
+	if scope == "propose" && !approvedDigest(fresh, plan) {
+		return Result{}, ErrForbidden
+	}
+	cs = fresh
 	root, err := policy.Open(ws.RootPath)
 	if err != nil {
 		return Result{}, errors.New("workspace unavailable")
@@ -167,7 +175,7 @@ func (s *Stager) Apply(ctx context.Context, ws store.Workspace, id, scope string
 			return Result{}, s.undo(ctx, cs, done, results, -1, err)
 		}
 	}
-	if err := s.Store.UpdateChangesetStatus(ctx, cs.ID, ws.ID, "applied", "", s.now()); err != nil {
+	if err := s.Store.UpdateChangesetStatus(ctx, cs.ID, ws.ID, "applied", "", "", s.now()); err != nil {
 		return Result{}, s.undo(ctx, cs, done, results, -1, err)
 	}
 	if err := discardBackups(done); err != nil {
@@ -180,7 +188,31 @@ func (s *Stager) Apply(ctx context.Context, ws store.Workspace, id, scope string
 	if err := os.RemoveAll(dir); err != nil {
 		return Result{}, errors.New("remove staging directory")
 	}
+	s.recordAudit(ctx, cs.WorkspaceID, cs.CapabilityID, "apply")
 	return Result{Status: "applied", Diff: diff, Files: results}, nil
+}
+
+func approvedDigest(cs store.Changeset, plan []plannedFile) bool {
+	if cs.ApprovedAt == nil || cs.ApprovalDigest == "" {
+		return false
+	}
+	files := make([]store.ChangesetFile, len(plan))
+	for i, file := range plan {
+		files[i] = store.ChangesetFile{
+			Path:         file.rel,
+			Operation:    file.operation,
+			BaseSHA256:   file.base,
+			StagedSHA256: sha256Hex(file.content),
+		}
+	}
+	return store.DigestFiles(files) == cs.ApprovalDigest
+}
+
+func (s *Stager) recordAudit(ctx context.Context, workspaceID, capabilityID, action string) {
+	if s == nil || s.Store == nil {
+		return
+	}
+	_ = s.Store.AddAudit(ctx, workspaceID, capabilityID, action, "", "", s.now())
 }
 
 func allowApply(cs store.Changeset, scope string) error {
@@ -288,7 +320,7 @@ func (s *Stager) undo(ctx context.Context, cs store.Changeset, done []installed,
 	if restoreErr != nil {
 		status = "inconsistent"
 		rolledBack = false
-		_ = s.Store.UpdateChangesetStatus(ctx, cs.ID, cs.WorkspaceID, "inconsistent", "restore failed", s.now())
+		_ = s.Store.UpdateChangesetStatus(ctx, cs.ID, cs.WorkspaceID, "inconsistent", "restore failed", "", s.now())
 	}
 	files := append([]FileResult(nil), results...)
 	if failed >= 0 && failed < len(files) {
@@ -306,6 +338,7 @@ func (s *Stager) undo(ctx context.Context, cs store.Changeset, done []installed,
 		files[i].Status = "rolled_back"
 		files[i].ResultSHA256 = ""
 	}
+	s.recordAudit(ctx, cs.WorkspaceID, cs.CapabilityID, "rollback")
 	return &Rollback{RolledBack: rolledBack, Status: status, Files: files, Cause: cause}
 }
 

@@ -116,6 +116,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .reveal { border: 1px dashed var(--copper); padding: 1rem; margin-bottom: 1rem; display: grid; gap: 0.55rem; background: white; }
 .reveal code, .commit-sha, .line-no { font-family: var(--mono); }
 .reveal code { overflow-wrap: anywhere; font-size: 0.92rem; }
+.change-file { margin: 0.35rem 0 0; }
+.diff { white-space: pre-wrap; overflow-x: auto; font-family: var(--mono); font-size: 0.85rem; background: var(--paper-2); padding: 0.75rem; margin: 0.35rem 0 0.8rem; }
 .activity { margin-top: 1.4rem; }
 .activity h2 { margin-bottom: 0.7rem; }
 table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }

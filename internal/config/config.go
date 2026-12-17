@@ -28,17 +28,18 @@ type TunnelConfig struct {
 }
 
 type Config struct {
-	AppName        string
-	Server         ServerConfig
-	Storage        StorageConfig
-	Log            LogConfig
-	Tunnel         TunnelConfig
-	Workspace      string
-	MaxFileBytes   int64
-	HonorGitignore bool
-	OperatorToken  string
-	Demo           bool
-	ScanContent    bool
+	AppName                string
+	Server                 ServerConfig
+	Storage                StorageConfig
+	Log                    LogConfig
+	Tunnel                 TunnelConfig
+	Workspace              string
+	MaxFileBytes           int64
+	HonorGitignore         bool
+	OperatorToken          string
+	Demo                   bool
+	ScanContent            bool
+	AllowVCSMetadataWrites bool
 }
 
 type ServerConfig struct {
@@ -137,6 +138,13 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("parse CONTEXTPORT_SCAN_CONTENT: %w", err)
 		}
 		cfg.ScanContent = parsed
+	}
+	if v := getEnv("CONTEXTPORT_ALLOW_VCS_METADATA_WRITES", ""); v != "" {
+		parsed, err := parseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse CONTEXTPORT_ALLOW_VCS_METADATA_WRITES: %w", err)
+		}
+		cfg.AllowVCSMetadataWrites = parsed
 	}
 	if v := getEnv("CONTEXTPORT_HONOR_GITIGNORE", ""); v != "" {
 		parsed, err := parseBool(v)

@@ -37,7 +37,7 @@ func TestMigrationCreatesWorkspaceSchemaOnce(t *testing.T) {
 		t.Fatal("GitHub tables still exist after migration")
 	}
 	assertSchemaMigrationsColumns(t, st.db)
-	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
 		t.Fatalf("versions = %v", versions)
 	}
 	if err := st.Close(); err != nil {
@@ -45,7 +45,7 @@ func TestMigrationCreatesWorkspaceSchemaOnce(t *testing.T) {
 	}
 
 	st = openAt(t, path)
-	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
 		t.Fatalf("second open versions = %v", versions)
 	}
 	var count int
@@ -93,7 +93,7 @@ func TestMigrationUpgradesExistingBaseline(t *testing.T) {
 		t.Fatal("upgrade left GitHub tables in place")
 	}
 	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files", "audit_events")
-	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
 		t.Fatalf("versions = %v", versions)
 	}
 }
@@ -106,7 +106,7 @@ func TestMigrationDropsGitHubTables(t *testing.T) {
 		t.Fatal("repositories or publications still exist")
 	}
 	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files", "audit_events")
-	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
 		t.Fatalf("versions = %v", versions)
 	}
 	body, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0003_drop_github.sql"))
@@ -115,6 +115,13 @@ func TestMigrationDropsGitHubTables(t *testing.T) {
 	}
 	if string(body) != migration0003 {
 		t.Fatal("migrations/0003_drop_github.sql drifted from the embedded migration")
+	}
+	body4, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0004_approval_audit.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body4) != migration0004 {
+		t.Fatal("migrations/0004_approval_audit.sql drifted from the embedded migration")
 	}
 	sqlText := strings.ToLower(string(body))
 	pub := strings.Index(sqlText, "drop table if exists publications")
@@ -127,7 +134,7 @@ func TestMigrationDropsGitHubTables(t *testing.T) {
 	}
 
 	st = openAt(t, path)
-	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[2] != 3 {
+	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[2] != 3 || versions[3] != 4 {
 		t.Fatalf("second open versions = %v", versions)
 	}
 	var count int
@@ -180,6 +187,9 @@ func TestOpenDoesNotReadMigrationsFromWorkingDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(migrations, "0003_drop_github.sql"), []byte("CREATE TABLE cwd_migration_marker_v3 (id TEXT);\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(migrations, "0004_approval_audit.sql"), []byte("CREATE TABLE cwd_migration_marker_v4 (id TEXT);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -187,14 +197,14 @@ func TestOpenDoesNotReadMigrationsFromWorkingDirectory(t *testing.T) {
 
 	st := openAt(t, filepath.Join(t.TempDir(), "contextport.db"))
 	names := tableNames(t, st.db)
-	if names["cwd_migration_marker"] || names["cwd_migration_marker_v2"] || names["cwd_migration_marker_v3"] {
+	if names["cwd_migration_marker"] || names["cwd_migration_marker_v2"] || names["cwd_migration_marker_v3"] || names["cwd_migration_marker_v4"] {
 		t.Fatal("Open applied SQL from the working directory")
 	}
 	if names["repositories"] || names["publications"] {
 		t.Fatal("Open left GitHub tables in place")
 	}
 	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files")
-	if versions := migrationVersions(t, st.db); len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
 		t.Fatalf("versions = %v", versions)
 	}
 }
@@ -387,7 +397,7 @@ func TestChangesetIsScopedToWorkspace(t *testing.T) {
 		t.Fatalf("files = %#v", files)
 	}
 	validatedAt := now.Add(time.Minute)
-	if err := st.UpdateChangesetStatus(ctx, cs.ID, workspaceA.ID, "validated", "checked", validatedAt); err != nil {
+	if err := st.UpdateChangesetStatus(ctx, cs.ID, workspaceA.ID, "validated", "checked", "", validatedAt); err != nil {
 		t.Fatal(err)
 	}
 	got, err = st.GetChangeset(ctx, cs.ID, workspaceA.ID)
@@ -397,7 +407,7 @@ func TestChangesetIsScopedToWorkspace(t *testing.T) {
 	if got.Status != "validated" || got.Error != "checked" || got.ValidatedAt == nil || !got.ValidatedAt.Equal(validatedAt) || got.ApprovedAt != nil {
 		t.Fatalf("validated = %#v", got)
 	}
-	if err := st.UpdateChangesetStatus(ctx, cs.ID, workspaceB.ID, "applied", "nope", now); !errors.Is(err, ErrNotFound) {
+	if err := st.UpdateChangesetStatus(ctx, cs.ID, workspaceB.ID, "applied", "nope", "", now); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross workspace update = %v", err)
 	}
 	got, err = st.GetChangeset(ctx, cs.ID, workspaceA.ID)
@@ -408,7 +418,7 @@ func TestChangesetIsScopedToWorkspace(t *testing.T) {
 		t.Fatalf("status changed across workspaces: %#v", got)
 	}
 	approvedAt := validatedAt.Add(time.Minute)
-	if err := st.UpdateChangesetStatus(ctx, cs.ID, workspaceA.ID, "approved", "", approvedAt); err != nil {
+	if err := st.UpdateChangesetStatus(ctx, cs.ID, workspaceA.ID, "approved", "", "", approvedAt); err != nil {
 		t.Fatal(err)
 	}
 	got, err = st.GetChangeset(ctx, cs.ID, workspaceA.ID)

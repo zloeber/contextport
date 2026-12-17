@@ -230,6 +230,110 @@ func TestStageRejectsHighSeverityContent(t *testing.T) {
 	}
 }
 
+func TestProposeAndApplyCannotWriteVCSMetadata(t *testing.T) {
+	fx := newStageFixture(t)
+	cs := fx.open(t, time.Hour)
+	original := readRepoFile(t, fx.root, ".gitignore")
+	cases := []File{
+		{Path: ".gitignore", Operation: "replace", BaseSHA256: sumHex(original), Content: []byte("ignored.txt\n*.tmp\n")},
+		{Path: "notes/.gitattributes", Operation: "create", Content: []byte("* text\n")},
+		{Path: ".GITIGNORE", Operation: "create", Content: []byte("*\n")},
+	}
+	for _, file := range cases {
+		err := fx.stager.Stage(t.Context(), fx.ws, cs.ID, file)
+		var rej *Rejection
+		if !errors.As(err, &rej) || rej.Code != "vcs-metadata" {
+			t.Fatalf("stage %s err = %v", file.Path, err)
+		}
+		if strings.Contains(err.Error(), fx.root) {
+			t.Fatalf("rejection contains the workspace root: %s", err.Error())
+		}
+	}
+	if !bytes.Equal(readRepoFile(t, fx.root, ".gitignore"), original) {
+		t.Fatalf(".gitignore changed")
+	}
+	if _, statErr := os.Stat(filepath.Join(fx.root, "notes", ".gitattributes")); !os.IsNotExist(statErr) {
+		t.Fatalf("created .gitattributes: %v", statErr)
+	}
+	files, err := fx.st.ListChangesetFiles(t.Context(), cs.ID)
+	if err != nil {
+		t.Fatalf("list files: %v", err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("files = %+v", files)
+	}
+}
+
+func TestVCSMetadataOptInStillHonorsMandatoryDeny(t *testing.T) {
+	fx := newStageFixture(t)
+	fx.stager.AllowVCSMetadataWrites = true
+	cs := fx.open(t, time.Hour)
+	original := readRepoFile(t, fx.root, ".gitignore")
+	if err := fx.stager.Stage(t.Context(), fx.ws, cs.ID, File{
+		Path:       ".gitignore",
+		Operation:  "replace",
+		BaseSHA256: sumHex(original),
+		Content:    []byte("ignored.txt\n*.tmp\n"),
+	}); err != nil {
+		t.Fatalf("opt-in stage .gitignore: %v", err)
+	}
+	if !bytes.Equal(readRepoFile(t, fx.root, ".gitignore"), original) {
+		t.Fatalf("opt-in wrote the work tree")
+	}
+	writeRepoFile(t, filepath.Join(fx.root, ".env"), "SECRET=1\n")
+	err := fx.stager.Stage(t.Context(), fx.ws, cs.ID, File{
+		Path:       ".env",
+		Operation:  "replace",
+		BaseSHA256: sumHex([]byte("SECRET=1\n")),
+		Content:    []byte("SECRET=2\n"),
+	})
+	var rej *Rejection
+	if !errors.As(err, &rej) || rej.Code != "mandatory-deny" {
+		t.Fatalf("opt-in .env err = %v", err)
+	}
+}
+
+func TestApprovalPreviewHidesFilteredDiff(t *testing.T) {
+	fx := newStageFixture(t)
+	cs := fx.open(t, time.Hour)
+	stageReplace(t, fx, cs.ID, "README.md", "goodbye\n")
+	writeRepoFile(t, filepath.Join(fx.root, "ignored.txt"), "present\n")
+	secret := []byte("secret-hidden\n")
+	if err := fx.st.UpsertChangesetFile(t.Context(), cs.ID, "ignored.txt", "replace", sumHex([]byte("present\n")), sumHex(secret), int64(len(secret))); err != nil {
+		t.Fatalf("upsert ignored: %v", err)
+	}
+	dir, err := fx.stager.stagingDir(cs.ID)
+	if err != nil {
+		t.Fatalf("staging dir: %v", err)
+	}
+	dest, err := stagedPath(dir, "ignored.txt")
+	if err != nil {
+		t.Fatalf("staged path: %v", err)
+	}
+	if err := writeStaged(dest, secret); err != nil {
+		t.Fatalf("write staged: %v", err)
+	}
+	preview, err := fx.stager.ApprovalPreview(t.Context(), fx.ws, cs.ID)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	var sawReadme, sawIgnored bool
+	for _, file := range preview {
+		if strings.Contains(file.Diff, "secret-hidden") || strings.Contains(file.Path, fx.root) {
+			t.Fatalf("preview leaked hidden bytes or the root: %+v", file)
+		}
+		if file.Path == "README.md" && file.Operation == "replace" && strings.Contains(file.Diff, "goodbye") {
+			sawReadme = true
+		}
+		if file.Path == "ignored.txt" && file.Operation == "replace" && file.Diff == "" {
+			sawIgnored = true
+		}
+	}
+	if !sawReadme || !sawIgnored {
+		t.Fatalf("preview = %+v", preview)
+	}
+}
+
 type stageFixture struct {
 	root   string
 	data   string

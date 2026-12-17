@@ -125,6 +125,9 @@ func (h *handler) workspaceGet(w http.ResponseWriter, r *http.Request) {
 	}
 	rules := make([]string, len(workspacePolicyRules))
 	copy(rules, workspacePolicyRules)
+	if writeScope(opened.cap.Scope) {
+		h.recordAudit(r, opened.ws.ID, opened.cap.ID, "read", "")
+	}
 	writeJSON(w, http.StatusOK, workspaceResponse{
 		ID:     opened.ws.ID,
 		Name:   opened.ws.Name,
@@ -163,6 +166,9 @@ func (h *handler) workspaceTree(w http.ResponseWriter, r *http.Request) {
 			SHA256: entry.SHA256,
 		})
 	}
+	if writeScope(opened.cap.Scope) {
+		h.recordAudit(r, opened.ws.ID, opened.cap.ID, "read", "")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": out})
 }
 
@@ -175,6 +181,9 @@ func (h *handler) workspaceBlob(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeWorkspaceReadErr(w, err)
 		return
+	}
+	if writeScope(opened.cap.Scope) {
+		h.recordAudit(r, opened.ws.ID, opened.cap.ID, "read", blob.Path)
 	}
 	writeJSON(w, http.StatusOK, workspaceBlobBody{
 		Path:    blob.Path,
@@ -203,6 +212,9 @@ func (h *handler) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 	for _, match := range matches {
 		out = append(out, workspaceMatch{Path: match.Path, Line: match.Line, Snippet: match.Snippet})
 	}
+	if writeScope(opened.cap.Scope) {
+		h.recordAudit(r, opened.ws.ID, opened.cap.ID, "read", "")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"matches": out})
 }
 
@@ -219,6 +231,9 @@ func (h *handler) workspaceStatus(w http.ResponseWriter, r *http.Request) {
 	entries := make([]workspaceStatusEntry, 0, len(meta.Entries))
 	for _, entry := range meta.Entries {
 		entries = append(entries, workspaceStatusEntry{Path: entry.Path, Code: entry.Code})
+	}
+	if writeScope(opened.cap.Scope) {
+		h.recordAudit(r, opened.ws.ID, opened.cap.ID, "read", "")
 	}
 	writeJSON(w, http.StatusOK, workspaceStatusBody{
 		Branch:  meta.Branch,
@@ -432,7 +447,28 @@ func (h *handler) changesetDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) stager() *changeset.Stager {
-	return &changeset.Stager{Store: h.store, DataDir: h.cfg.Storage.DataDir}
+	return &changeset.Stager{
+		Store:                  h.store,
+		DataDir:                h.cfg.Storage.DataDir,
+		AllowVCSMetadataWrites: h.cfg.AllowVCSMetadataWrites,
+	}
+}
+
+func writeScope(scope string) bool {
+	return scope == "propose" || scope == "apply"
+}
+
+func (h *handler) recordAudit(r *http.Request, workspaceID, publicationID, action, rel string) {
+	if h.store == nil {
+		return
+	}
+	if rel != "" {
+		cleaned, err := policy.Clean(rel)
+		if err != nil || cleaned != rel || filepath.IsAbs(rel) {
+			rel = ""
+		}
+	}
+	_ = h.store.AddAudit(r.Context(), workspaceID, publicationID, action, rel, r.RemoteAddr, time.Now())
 }
 
 func (h *handler) openWorkspaceWrite(w http.ResponseWriter, r *http.Request) (workspaceGate, bool) {

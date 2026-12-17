@@ -59,6 +59,16 @@
           <button type="button" data-copy="{{.RevealURL}}">Copy link</button>
         </section>
         {{end}}
+        {{if .RevealBearer}}
+        <section class="reveal" aria-label="New capability credential">
+          <h2>Copy this credential</h2>
+          <p>It is stored only as a hash. Reloading this page hides it. Send it on requests to the API base.</p>
+          <code id="reveal-bearer">{{.RevealBearer}}</code>
+          <p>API base</p>
+          <code id="reveal-api">{{.RevealAPI}}</code>
+          <button type="button" data-copy="{{.RevealBearer}}">Copy credential</button>
+        </section>
+        {{end}}
 
         <div class="columns">
           <section aria-labelledby="repos-heading">
@@ -173,6 +183,10 @@
               <span class="pill">{{.Status}}</span>
             </header>
             {{if .NeedsApproval}}
+            {{range .Files}}
+            <p class="change-file"><code>{{.Path}}</code> {{.Operation}}</p>
+            {{if .Diff}}<pre class="diff">{{.Diff}}</pre>{{end}}
+            {{end}}
             <form method="post" action="/changesets/{{.ID}}/approve">
               <input type="hidden" name="csrf" value="{{$.CSRF}}" />
               <button type="submit">Approve</button>

@@ -17,6 +17,7 @@ import (
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
 	"github.com/zloeber/contextport/internal/tunnel"
+	"github.com/zloeber/contextport/internal/workspace"
 )
 
 type App struct {
@@ -30,6 +31,11 @@ type App struct {
 }
 
 func New(cfg config.Config, logger *slog.Logger, version string) (*App, error) {
+	if !cfg.Demo && cfg.Workspace != "" {
+		if err := acceptWorkspace(cfg.Workspace, cfg.Storage.DataDir, cfg.Storage.DatabasePath); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.MkdirAll(cfg.Storage.DataDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
@@ -42,6 +48,11 @@ func New(cfg config.Config, logger *slog.Logger, version string) (*App, error) {
 	if cfg.Demo {
 		dir, err := demo.Materialize(context.Background())
 		if err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+		if err := acceptWorkspace(dir, cfg.Storage.DataDir, cfg.Storage.DatabasePath); err != nil {
+			_ = os.RemoveAll(dir)
 			_ = st.Close()
 			return nil, err
 		}
@@ -143,6 +154,13 @@ func dropMissingWorkspaceRoots(ctx context.Context, st *store.Store) error {
 		}
 	}
 	return nil
+}
+
+func acceptWorkspace(root, dataDir, databasePath string) error {
+	if _, err := workspace.Inspect(context.Background(), root); err != nil {
+		return err
+	}
+	return workspace.DataOutside(root, dataDir, databasePath)
 }
 
 func guestOrigin(addr string) string {

@@ -4,7 +4,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http/cookiejar"
-	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -36,6 +35,8 @@ func TestLinkGateRejectsOverlap(t *testing.T) {
 func TestCreateLinkRejectsWhileBusy(t *testing.T) {
 	cfg := config.Default()
 	cfg.Demo = true
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
 	st, err := store.Open(filepath.Join(t.TempDir(), "contextport.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -45,8 +46,7 @@ func TestCreateLinkRejectsWhileBusy(t *testing.T) {
 		Store:    st,
 		Sessions: session.New([]byte("0123456789abcdef0123456789abcdef")),
 	})
-	srv := httptest.NewServer(h.operatorHandler())
-	t.Cleanup(srv.Close)
+	srv := serveOn(t, ln, h.operatorHandler())
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)

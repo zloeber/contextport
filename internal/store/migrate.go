@@ -15,6 +15,9 @@ var migration0002 string
 //go:embed 0003_drop_github.sql
 var migration0003 string
 
+//go:embed 0004_approval_audit.sql
+var migration0004 string
+
 type migration struct {
 	version int
 	sql     string
@@ -80,6 +83,7 @@ func embeddedMigrations() []migration {
 		{version: 1, sql: schema},
 		{version: 2, sql: migration0002},
 		{version: 3, sql: migration0003},
+		{version: 4, sql: migration0004},
 	}
 }
 

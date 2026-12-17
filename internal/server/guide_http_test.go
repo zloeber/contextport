@@ -37,7 +37,7 @@ func TestGuideTreeFailureAndMissingCapability(t *testing.T) {
 	}
 	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st})
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/s/"+raw+"/", nil)
+	req := newOperatorRequest(http.MethodGet, "/s/"+raw+"/", nil)
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d", rec.Code)
@@ -57,7 +57,7 @@ func TestGuideTreeFailureAndMissingCapability(t *testing.T) {
 		t.Fatalf("audit = %#v", events)
 	}
 	missing := httptest.NewRecorder()
-	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/s/missing-token/browse", nil))
+	handler.ServeHTTP(missing, newOperatorRequest(http.MethodGet, "/s/missing-token/browse", nil))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("browse status = %d", missing.Code)
 	}
@@ -85,7 +85,7 @@ func TestReadCapabilityServesLocalGuide(t *testing.T) {
 	}
 	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st})
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+raw+"/", nil))
+	handler.ServeHTTP(rec, newOperatorRequest(http.MethodGet, "/s/"+raw+"/", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 	}
@@ -93,7 +93,7 @@ func TestReadCapabilityServesLocalGuide(t *testing.T) {
 		t.Fatalf("guide = %s", rec.Body.String())
 	}
 	commits := httptest.NewRecorder()
-	handler.ServeHTTP(commits, httptest.NewRequest(http.MethodGet, "/s/"+raw+"/api/commits", nil))
+	handler.ServeHTTP(commits, newOperatorRequest(http.MethodGet, "/s/"+raw+"/api/commits", nil))
 	if commits.Code != http.StatusNotFound {
 		t.Fatalf("commits status = %d", commits.Code)
 	}
@@ -105,12 +105,12 @@ func TestReadCapabilityServesLocalGuide(t *testing.T) {
 			t.Fatal(err)
 		}
 		page := httptest.NewRecorder()
-		handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/s/"+token+"/", nil))
+		handler.ServeHTTP(page, newOperatorRequest(http.MethodGet, "/s/"+token+"/", nil))
 		if page.Code != http.StatusNotFound {
 			t.Fatalf("%s guide status = %d", scope, page.Code)
 		}
 		browse := httptest.NewRecorder()
-		handler.ServeHTTP(browse, httptest.NewRequest(http.MethodGet, "/s/"+token+"/browse", nil))
+		handler.ServeHTTP(browse, newOperatorRequest(http.MethodGet, "/s/"+token+"/browse", nil))
 		if browse.Code != http.StatusNotFound {
 			t.Fatalf("%s browse status = %d", scope, browse.Code)
 		}
@@ -136,7 +136,7 @@ func TestGuideRecordsAudit(t *testing.T) {
 	}
 	handler := NewHandler(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test", Dependencies{Store: st})
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+raw+"/", nil))
+	handler.ServeHTTP(rec, newOperatorRequest(http.MethodGet, "/s/"+raw+"/", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}

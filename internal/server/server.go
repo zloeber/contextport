@@ -64,7 +64,7 @@ func (h *handler) operatorHandler() http.Handler {
 	mux.HandleFunc("POST /changesets/{id}/approve", h.changesetApprove)
 	registerGuest(mux, h)
 	registerWorkspaceAPI(mux, h)
-	return wrap(h.cfg, h.logger, mux)
+	return wrap(h.cfg, h.logger, withOperatorHost(h.cfg.Server.ListenAddr, mux))
 }
 
 // NewGuestHandler serves the public tunnel listener. It has guest pages and static files only.

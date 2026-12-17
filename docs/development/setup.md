@@ -42,6 +42,7 @@ Environment variables:
 - `CONTEXTPORT_OPERATOR_TOKEN` (required when the listen address is not loopback)
 - `CONTEXTPORT_DEMO` (`true` creates a temporary Git working tree with the handbook and registers it)
 - `CONTEXTPORT_HONOR_GITIGNORE` (default: `true`)
+- `CONTEXTPORT_ALLOW_VCS_METADATA_WRITES` (default: off; `1` allows create and replace of `.gitignore` and `.gitattributes`. Mandatory deny still wins)
 - `CONTEXTPORT_SCAN_CONTENT` (default: `true`)
 - `CONTEXTPORT_TUNNEL` (`off`, `quick`, or `named`; default: `off`)
 - `CONTEXTPORT_TUNNEL_TOKEN` (required for `named`; passed to `cloudflared` as `TUNNEL_TOKEN`)
