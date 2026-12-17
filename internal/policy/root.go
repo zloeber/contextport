@@ -2,6 +2,7 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,7 +75,7 @@ func (r *Root) Resolve(rel string, followFinal bool) (string, error) {
 				}
 				return next, nil
 			}
-			return "", err
+			return "", withoutPath(err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if last && !followFinal {
@@ -85,11 +86,11 @@ func (r *Root) Resolve(rel string, followFinal bool) (string, error) {
 			}
 			symlinks++
 			if symlinks > maxSymlinks {
-				return "", unix.ELOOP
+				return "", ErrPath
 			}
 			target, err := os.Readlink(next)
 			if err != nil {
-				return "", err
+				return "", withoutPath(err)
 			}
 			resolved := target
 			if !filepath.IsAbs(target) {
@@ -132,7 +133,7 @@ func (r *Root) Resolve(rel string, followFinal bool) (string, error) {
 
 	if !followFinal {
 		if err := openNoFollow(current); err != nil {
-			return "", err
+			return "", withoutPath(err)
 		}
 	}
 	return current, nil
@@ -152,10 +153,28 @@ func staysInside(root, candidate string) error {
 }
 
 // openNoFollow proves the final element exists and is not a symlink.
+// O_NONBLOCK keeps a FIFO from blocking. O_CLOEXEC drops the descriptor at exec.
+// ELOOP means the final element is a symlink. EACCES still proves it is not one,
+// and the failed open leaves no descriptor to close.
 func openNoFollow(path string) error {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ELOOP) {
+		return ErrPath
+	}
+	if errors.Is(err, unix.EACCES) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	return unix.Close(fd)
+}
+
+// withoutPath keeps filesystem errors from carrying the absolute root.
+// Containment and symlink failures already return ErrPath.
+func withoutPath(err error) error {
+	if err == nil || errors.Is(err, ErrPath) {
+		return err
+	}
+	return fmt.Errorf("resolve path: %w", ErrPath)
 }

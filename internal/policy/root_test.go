@@ -1,10 +1,14 @@
 package policy
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestRootOpenRejectsMissingDirectory(t *testing.T) {
@@ -304,5 +308,109 @@ func TestRootResolveRejectsSymlinkLoop(t *testing.T) {
 	got, err := root.Resolve("loop", true)
 	if err == nil || got != "" {
 		t.Fatalf("Resolve(loop, true) = %q, %v; want error", got, err)
+	}
+}
+
+func TestRootResolveFIFODoesNotBlock(t *testing.T) {
+	dir := t.TempDir()
+	const name = "pipe"
+	if err := unix.Mkfifo(filepath.Join(dir, name), 0o644); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	root, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	type result struct {
+		path string
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		p, err := root.Resolve(name, false)
+		ch <- result{p, err}
+	}()
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			if strings.Contains(res.err.Error(), root.Path()) {
+				t.Fatalf("Resolve(FIFO) error %q contains root %q", res.err, root.Path())
+			}
+			t.Fatalf("Resolve(FIFO) error = %v", res.err)
+		}
+		if res.path == "" {
+			t.Fatalf("Resolve(FIFO) returned an empty path")
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("Resolve(FIFO) blocked")
+	}
+}
+
+func TestRootResolveModeZero(t *testing.T) {
+	dir := t.TempDir()
+	const name = "locked"
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Skip("cannot chmod 0")
+	}
+	root, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	got, err := root.Resolve(name, false)
+	if err != nil {
+		if strings.Contains(err.Error(), root.Path()) || strings.Contains(err.Error(), dir) {
+			t.Fatalf("Resolve(mode 0) error %q contains the root", err)
+		}
+		t.Fatalf("Resolve(mode 0) = %q, %v; want the path", got, err)
+	}
+	rel, relErr := filepath.Rel(root.Path(), got)
+	if relErr != nil {
+		t.Fatalf("Rel: %v", relErr)
+	}
+	if rel != name {
+		t.Fatalf("Resolve(mode 0) rel = %q, want %s", rel, name)
+	}
+}
+
+func TestRootResolveSymlinkEscapeErrorHidesRoot(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "root")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("mkdir root: %v", err)
+	}
+	outside := filepath.Join(parent, "secret")
+	if err := os.WriteFile(outside, []byte("nope"), 0o644); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	if err := os.Symlink("../secret", filepath.Join(dir, "escape")); err != nil {
+		t.Fatalf("symlink escape: %v", err)
+	}
+	if err := os.Symlink("missing-target", filepath.Join(dir, "dangling")); err != nil {
+		t.Fatalf("symlink dangling: %v", err)
+	}
+	root, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	got, err := root.Resolve("escape", true)
+	if err == nil || got != "" {
+		t.Fatalf("Resolve(escape, true) = %q, %v; want error", got, err)
+	}
+	if !errors.Is(err, ErrPath) {
+		t.Fatalf("Resolve(escape) error = %v, want ErrPath", err)
+	}
+	if strings.Contains(err.Error(), root.Path()) {
+		t.Fatalf("Resolve(escape) error %q contains root %q", err, root.Path())
+	}
+	got, err = root.Resolve("dangling", true)
+	if err == nil || got != "" {
+		t.Fatalf("Resolve(dangling, true) = %q, %v; want error", got, err)
+	}
+	if strings.Contains(err.Error(), root.Path()) {
+		t.Fatalf("Resolve(dangling) error %q contains root %q", err, root.Path())
 	}
 }
