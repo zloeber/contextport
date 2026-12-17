@@ -94,8 +94,10 @@ func pathFromBase(base, rel string) (string, bool) {
 }
 
 func matchRule(rule Rule, target string, isDir bool) bool {
+	// An over-bound pattern is not evaluated. A non-negated rule hides the
+	// path. A negation does not unhide it.
 	if !boundedPattern(rule.Pattern) {
-		return false
+		return !rule.Negate
 	}
 	if rule.DirOnly {
 		return matchDirOnly(rule, target, isDir)

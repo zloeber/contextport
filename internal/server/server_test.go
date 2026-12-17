@@ -96,6 +96,57 @@ func TestOperatorRejectsReboundHost(t *testing.T) {
 	}
 }
 
+func TestOperatorAcceptsLoopbackHostAliases(t *testing.T) {
+	cfg := config.Default()
+	operator := newTestHandler(t, cfg)
+	for _, host := range []string{"127.0.0.1:8080", "localhost:8080", "[::1]:8080"} {
+		req := newOperatorRequest(http.MethodGet, "/healthz", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		operator.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("host %s status = %d", host, rec.Code)
+		}
+	}
+	pub := newOperatorRequest(http.MethodGet, "/healthz", nil)
+	pub.Host = "public.example:8080"
+	rec := httptest.NewRecorder()
+	operator.ServeHTTP(rec, pub)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("public host status = %d", rec.Code)
+	}
+
+	openCfg := config.Default()
+	openCfg.Server.ListenAddr = "0.0.0.0:8080"
+	open := newTestHandler(t, openCfg)
+	openPublic := newOperatorRequest(http.MethodGet, "/healthz", nil)
+	openPublic.Host = "public.example:8080"
+	rec = httptest.NewRecorder()
+	open.ServeHTTP(rec, openPublic)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("wildcard without a token accepted %d", rec.Code)
+	}
+	openLoop := newOperatorRequest(http.MethodGet, "/healthz", nil)
+	openLoop.Host = "localhost:8080"
+	rec = httptest.NewRecorder()
+	open.ServeHTTP(rec, openLoop)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wildcard loopback status = %d", rec.Code)
+	}
+
+	tokenCfg := config.Default()
+	tokenCfg.Server.ListenAddr = "0.0.0.0:8080"
+	tokenCfg.OperatorToken = "desk-token"
+	guarded := newTestHandler(t, tokenCfg)
+	allowed := newOperatorRequest(http.MethodGet, "/healthz", nil)
+	allowed.Host = "public.example:8080"
+	rec = httptest.NewRecorder()
+	guarded.ServeHTTP(rec, allowed)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wildcard with a token status = %d", rec.Code)
+	}
+}
+
 func TestRedactCapabilityPath(t *testing.T) {
 	if got := redactPath("/s/super-secret/api/blob"); got != "/s/:token/api/blob" {
 		t.Fatalf("redacted = %s", got)

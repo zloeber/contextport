@@ -189,6 +189,7 @@
             {{end}}
             <form method="post" action="/changesets/{{.ID}}/approve">
               <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+              <input type="hidden" name="digest" value="{{.Digest}}" />
               <button type="submit">Approve</button>
             </form>
             {{end}}

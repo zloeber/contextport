@@ -57,6 +57,7 @@ type changeView struct {
 	Label         string
 	Status        string
 	NeedsApproval bool
+	Digest        string
 	Files         []changeFileView
 }
 
@@ -229,14 +230,18 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		view := changeView{
-			ID:            cs.ID,
-			Label:         label,
-			Status:        cs.Status,
-			NeedsApproval: cs.ApprovedAt == nil && cs.AppliedAt == nil && cs.Status != "applied",
+			ID:     cs.ID,
+			Label:  label,
+			Status: cs.Status,
 		}
-		if view.NeedsApproval {
+		if cs.ApprovedAt == nil && cs.AppliedAt == nil && cs.Status != "applied" {
 			if ws, ok := byID[cs.WorkspaceID]; ok {
-				view.Files = h.changeFiles(r, ws, cs.ID)
+				files, digest, ok := h.changeFiles(r, ws, cs.ID)
+				if ok {
+					view.Files = files
+					view.Digest = digest
+					view.NeedsApproval = true
+				}
 			}
 		}
 		page.Changes = append(page.Changes, view)
@@ -489,7 +494,7 @@ func (h *handler) changesetApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	cs, err := h.store.ApproveChangeset(r.Context(), r.PathValue("id"), time.Now())
+	cs, err := h.store.ApproveChangeset(r.Context(), r.PathValue("id"), r.FormValue("digest"), time.Now())
 	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
@@ -546,19 +551,36 @@ func (h *handler) renderStatus(w http.ResponseWriter, status int, name string, d
 	}
 }
 
-func (h *handler) changeFiles(r *http.Request, ws store.Workspace, id string) []changeFileView {
-	files, err := h.stager().ApprovalPreview(r.Context(), ws, id)
-	if err != nil {
-		return nil
+func (h *handler) changeFiles(r *http.Request, ws store.Workspace, id string) ([]changeFileView, string, bool) {
+	records, err := h.store.ListChangesetFiles(r.Context(), id)
+	if err != nil || len(records) == 0 {
+		return nil, "", false
 	}
-	out := make([]changeFileView, 0, len(files))
-	for _, file := range files {
+	preview, err := h.stager().ApprovalPreview(r.Context(), ws, id)
+	if err != nil || len(preview) == 0 {
+		return nil, "", false
+	}
+	byPath := make(map[string]store.ChangesetFile, len(records))
+	for _, record := range records {
+		byPath[record.Path] = record
+	}
+	out := make([]changeFileView, 0, len(preview))
+	shown := make([]store.ChangesetFile, 0, len(preview))
+	for _, file := range preview {
 		if filepath.IsAbs(file.Path) {
 			continue
 		}
+		record, ok := byPath[file.Path]
+		if !ok {
+			continue
+		}
 		out = append(out, changeFileView{Path: file.Path, Operation: file.Operation, Diff: file.Diff})
+		shown = append(shown, record)
 	}
-	return out
+	if len(out) == 0 || len(shown) != len(records) {
+		return nil, "", false
+	}
+	return out, store.DigestFiles(shown), true
 }
 
 func toRepoView(r *http.Request, ws store.Workspace) repoView {

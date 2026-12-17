@@ -7,8 +7,12 @@ import (
 	"strings"
 )
 
-func withOperatorHost(listenAddr string, next http.Handler) http.Handler {
+func withOperatorHost(listenAddr, operatorToken string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if wildcardBind(listenAddr) && operatorToken != "" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !sameListenHost(r.Host, listenAddr) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
@@ -36,10 +40,34 @@ func stateChanging(method string) bool {
 func sameListenHost(got, listen string) bool {
 	gh, gp, gerr := net.SplitHostPort(got)
 	lh, lp, lerr := net.SplitHostPort(listen)
-	if gerr != nil || lerr != nil {
+	if gerr != nil || lerr != nil || gp != lp {
 		return false
 	}
-	return strings.EqualFold(gh, lh) && gp == lp
+	if wildcardBind(listen) {
+		return loopbackHost(gh)
+	}
+	if loopbackHost(lh) {
+		return loopbackHost(gh)
+	}
+	return strings.EqualFold(gh, lh)
+}
+
+func wildcardBind(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		host = listen
+	}
+	host = strings.Trim(host, "[]")
+	return host == "" || host == "0.0.0.0" || host == "::" || host == "::0"
+}
+
+func loopbackHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func sameLoopbackOrigin(origin, listen string) bool {

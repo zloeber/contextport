@@ -581,7 +581,11 @@ func assertApplyAudit(t *testing.T, fx stageFixture, action string) {
 
 func approveChangeset(t *testing.T, fx stageFixture, id string) {
 	t.Helper()
-	if _, err := fx.st.ApproveChangeset(t.Context(), id, time.Now().UTC()); err != nil {
+	files, err := fx.st.ListChangesetFiles(t.Context(), id)
+	if err != nil {
+		t.Fatalf("list files: %v", err)
+	}
+	if _, err := fx.st.ApproveChangeset(t.Context(), id, store.DigestFiles(files), time.Now().UTC()); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	loaded, err := fx.st.GetChangeset(t.Context(), id, fx.ws.ID)

@@ -150,6 +150,8 @@ func TestDashboardApproveSetsApprovedAt(t *testing.T) {
 	var log bytes.Buffer
 	cfg := config.Default()
 	cfg.Demo = false
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Storage.DatabasePath = filepath.Join(cfg.Storage.DataDir, "contextport.db")
 	st, handler := openDashboard(t, cfg, &log)
 	dir := initWorkspaceRepo(t)
 	cookie, csrf := dashboardSession(t, handler)
@@ -181,6 +183,16 @@ func TestDashboardApproveSetsApprovedAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stager := &changeset.Stager{Store: st, DataDir: cfg.Storage.DataDir}
+	readme := readRepoFileHTTP(t, dir, "README.md")
+	if err := stager.Stage(t.Context(), rows[0], cs.ID, changeset.File{
+		Path:       "README.md",
+		Operation:  "replace",
+		BaseSHA256: hashBytes(t, readme),
+		Content:    []byte("goodbye\n"),
+	}); err != nil {
+		t.Fatalf("stage: %v", err)
+	}
 
 	page := getOperator(t, handler, cookie)
 	action := `/changesets/` + cs.ID + `/approve`
@@ -199,7 +211,10 @@ func TestDashboardApproveSetsApprovedAt(t *testing.T) {
 		t.Fatal("wrong csrf set approved_at")
 	}
 
-	approved := postOperator(t, handler, action, cookie, url.Values{"csrf": {csrfFrom(t, page)}})
+	approved := postOperator(t, handler, action, cookie, url.Values{
+		"csrf":   {csrfFrom(t, page)},
+		"digest": {digestFrom(t, page)},
+	})
 	if approved.Code != http.StatusSeeOther {
 		t.Fatalf("approve status = %d body = %s", approved.Code, approved.Body.String())
 	}
@@ -397,6 +412,84 @@ func TestDashboardApproveShowsDiff(t *testing.T) {
 	}
 }
 
+func TestApproveRejectsDigestFromBeforeRestage(t *testing.T) {
+	cfg := config.Default()
+	cfg.Demo = false
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Storage.DatabasePath = filepath.Join(cfg.Storage.DataDir, "contextport.db")
+	st, handler := openDashboard(t, cfg, io.Discard)
+	dir := initWorkspaceRepo(t)
+	cookie, csrf := dashboardSession(t, handler)
+	registered := postOperator(t, handler, "/workspaces", cookie, url.Values{
+		"csrf":      {csrf},
+		"directory": {dir},
+		"deny":      {filter.DefaultDeny},
+	})
+	if registered.Code != http.StatusSeeOther {
+		t.Fatalf("register status = %d", registered.Code)
+	}
+	rows, err := st.ListWorkspaces(t.Context())
+	if err != nil {
+		t.Fatalf("list workspaces: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("workspaces = %d", len(rows))
+	}
+	now := time.Now().UTC()
+	_, hash, prefix, err := capability.NewToken()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	grant, err := st.CreateCapability(t.Context(), rows[0].ID, hash, prefix, "propose", now.Add(time.Hour), now)
+	if err != nil {
+		t.Fatalf("capability: %v", err)
+	}
+	cs, err := st.CreateChangeset(t.Context(), rows[0].ID, grant.ID, now.Add(24*time.Hour), now)
+	if err != nil {
+		t.Fatalf("changeset: %v", err)
+	}
+	original := readRepoFileHTTP(t, dir, "README.md")
+	stager := &changeset.Stager{Store: st, DataDir: cfg.Storage.DataDir}
+	if err := stager.Stage(t.Context(), rows[0], cs.ID, changeset.File{
+		Path:       "README.md",
+		Operation:  "replace",
+		BaseSHA256: hashBytes(t, original),
+		Content:    []byte("goodbye\n"),
+	}); err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	page := getOperator(t, handler, cookie)
+	oldDigest := digestFrom(t, page)
+	if !strings.Contains(page, ">Approve<") {
+		t.Fatalf("approve button missing: %s", page)
+	}
+	if err := stager.Stage(t.Context(), rows[0], cs.ID, changeset.File{
+		Path:       "README.md",
+		Operation:  "replace",
+		BaseSHA256: hashBytes(t, original),
+		Content:    []byte("smuggled\n"),
+	}); err != nil {
+		t.Fatalf("restage: %v", err)
+	}
+	posted := postOperator(t, handler, "/changesets/"+cs.ID+"/approve", cookie, url.Values{
+		"csrf":   {csrfFrom(t, page)},
+		"digest": {oldDigest},
+	})
+	if posted.Code != http.StatusSeeOther {
+		t.Fatalf("approve status = %d", posted.Code)
+	}
+	loaded, err := st.GetChangeset(t.Context(), cs.ID, rows[0].ID)
+	if err != nil {
+		t.Fatalf("get changeset: %v", err)
+	}
+	if loaded.ApprovedAt != nil {
+		t.Fatalf("stale digest set approved_at: %+v", loaded)
+	}
+	if string(readRepoFileHTTP(t, dir, "README.md")) != string(original) {
+		t.Fatalf("tree changed to %q", readRepoFileHTTP(t, dir, "README.md"))
+	}
+}
+
 func TestWriteScopeRevealOmitsGuestURL(t *testing.T) {
 	cfg := config.Default()
 	cfg.Demo = false
@@ -473,6 +566,21 @@ func TestDashboardRejectsDataDirInsideWorkspace(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("workspaces = %+v", rows)
 	}
+}
+
+func digestFrom(t *testing.T, body string) string {
+	t.Helper()
+	const key = `name="digest" value="`
+	i := strings.Index(body, key)
+	if i < 0 {
+		t.Fatalf("digest not found in %s", body)
+	}
+	rest := body[i+len(key):]
+	j := strings.IndexByte(rest, '"')
+	if j < 0 {
+		t.Fatalf("digest value not terminated")
+	}
+	return rest[:j]
 }
 
 func dashboardAfter(t *testing.T, handler http.Handler, session *http.Cookie, rec *httptest.ResponseRecorder) string {

@@ -262,13 +262,31 @@ func TestGitignoreNegationCannotReincludeExcludedParent(t *testing.T) {
 
 func TestNestedStarPatternDoesNotExplode(t *testing.T) {
 	rules := ParseGitignore("", "*a*a*a*a*b\n")
-	target := strings.Repeat("a", 32)
+	target := strings.Repeat("a", 32) + "b"
 	start := time.Now()
-	if Ignored(rules, target, false) {
-		t.Fatalf("pathological pattern matched %q", target)
+	if !Ignored(rules, target, false) {
+		t.Fatalf("over-bound pattern left %q readable", target)
 	}
 	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
 		t.Fatalf("nested-star match took %s", elapsed)
+	}
+}
+
+func TestOverBoundGitignoreStillHides(t *testing.T) {
+	rules := ParseGitignore("", "**/build/**/*.o\n")
+	start := time.Now()
+	if !Ignored(rules, "build/foo.o", false) {
+		t.Fatalf("expected build/foo.o to be ignored")
+	}
+	if !Ignored(rules, "src/build/out/foo.o", false) {
+		t.Fatalf("expected src/build/out/foo.o to be ignored")
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("over-bound match took %s", elapsed)
+	}
+	negated := ParseGitignore("", "*.o\n!**/build/**/*.o\n")
+	if !Ignored(negated, "build/foo.o", false) {
+		t.Fatalf("over-bound negation unhid build/foo.o")
 	}
 }
 

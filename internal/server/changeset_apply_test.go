@@ -14,6 +14,7 @@ import (
 
 	"github.com/zloeber/contextport/internal/capability"
 	"github.com/zloeber/contextport/internal/session"
+	"github.com/zloeber/contextport/internal/store"
 )
 
 func TestChangesetProposeApplyRequiresApproval(t *testing.T) {
@@ -51,7 +52,7 @@ func TestChangesetProposeApplyRequiresApproval(t *testing.T) {
 	}
 
 	cookie, csrf := operatorSession(t, fx)
-	approved := fx.postForm(fx.operator, "/changesets/"+id+"/approve", cookie, url.Values{"csrf": {csrf}}, "")
+	approved := fx.postForm(fx.operator, "/changesets/"+id+"/approve", cookie, url.Values{"csrf": {csrf}, "digest": {stagedDigest(t, fx, id)}}, "")
 	if approved.Code != http.StatusSeeOther {
 		t.Fatalf("approve status = %d body = %s", approved.Code, redactWorkspace(approved.Body.String(), fx))
 	}
@@ -75,7 +76,7 @@ func TestChangesetRestageClearsApproval(t *testing.T) {
 	original := readRepoFileHTTP(t, fx.root, "README.md")
 	id := openValidatedReplace(t, fx, "goodbye\n")
 	cookie, csrf := operatorSession(t, fx)
-	approved := fx.postForm(fx.operator, "/changesets/"+id+"/approve", cookie, url.Values{"csrf": {csrf}}, "")
+	approved := fx.postForm(fx.operator, "/changesets/"+id+"/approve", cookie, url.Values{"csrf": {csrf}, "digest": {stagedDigest(t, fx, id)}}, "")
 	if approved.Code != http.StatusSeeOther {
 		t.Fatalf("approve status = %d body = %s", approved.Code, redactWorkspace(approved.Body.String(), fx))
 	}
@@ -345,6 +346,15 @@ func assertAppliedREADME(t *testing.T, fx workspaceFixture, rec *httptest.Respon
 	if info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o644 {
 		t.Fatalf("mode = %o", info.Mode())
 	}
+}
+
+func stagedDigest(t *testing.T, fx workspaceFixture, id string) string {
+	t.Helper()
+	files, err := fx.st.ListChangesetFiles(t.Context(), id)
+	if err != nil {
+		t.Fatalf("list files: %v", err)
+	}
+	return store.DigestFiles(files)
 }
 
 func operatorSession(t *testing.T, fx workspaceFixture) (*http.Cookie, string) {

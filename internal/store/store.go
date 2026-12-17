@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
@@ -20,8 +21,9 @@ import (
 var schema string
 
 var (
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("repository already exists")
+	ErrNotFound         = errors.New("not found")
+	ErrConflict         = errors.New("repository already exists")
+	ErrApprovalMismatch = errors.New("approval does not match the staged files")
 )
 
 type AuditEvent struct {
@@ -402,7 +404,7 @@ func (s *Store) SetChangesetFileResult(ctx context.Context, changesetID, path, r
 	return nil
 }
 
-func (s *Store) ApproveChangeset(ctx context.Context, id string, at time.Time) (Changeset, error) {
+func (s *Store) ApproveChangeset(ctx context.Context, id, digest string, at time.Time) (Changeset, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest
 		FROM changesets WHERE id = ?`, id)
@@ -423,7 +425,11 @@ func (s *Store) ApproveChangeset(ctx context.Context, id string, at time.Time) (
 	if err != nil {
 		return Changeset{}, err
 	}
-	if err := s.UpdateChangesetStatus(ctx, cs.ID, cs.WorkspaceID, "approved", "", DigestFiles(files), at); err != nil {
+	current := DigestFiles(files)
+	if len(digest) != len(current) || subtle.ConstantTimeCompare([]byte(digest), []byte(current)) != 1 {
+		return Changeset{}, ErrApprovalMismatch
+	}
+	if err := s.UpdateChangesetStatus(ctx, cs.ID, cs.WorkspaceID, "approved", "", current, at); err != nil {
 		return Changeset{}, err
 	}
 	return s.GetChangeset(ctx, cs.ID, cs.WorkspaceID)
