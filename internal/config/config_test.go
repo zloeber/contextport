@@ -2,6 +2,8 @@ package config
 
 import (
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -13,6 +15,18 @@ func TestLoadDefaults(t *testing.T) {
 
 	if cfg.Server.ListenAddr != "127.0.0.1:8080" {
 		t.Fatalf("unexpected default listen addr: %s", cfg.Server.ListenAddr)
+	}
+	if cfg.Server.MaxRequestBytes != 4194304 {
+		t.Fatalf("MaxRequestBytes = %d", cfg.Server.MaxRequestBytes)
+	}
+	if cfg.Workspace != "" {
+		t.Fatalf("Workspace = %q", cfg.Workspace)
+	}
+	if cfg.MaxFileBytes != 1048576 {
+		t.Fatalf("MaxFileBytes = %d", cfg.MaxFileBytes)
+	}
+	if !cfg.HonorGitignore {
+		t.Fatal("HonorGitignore default should be true")
 	}
 }
 
@@ -135,6 +149,123 @@ func TestContextPortGitHubTokenOverridesGitHubToken(t *testing.T) {
 	}
 	if cfg.GitHubToken != "app-token" {
 		t.Fatalf("GitHubToken = %q", cfg.GitHubToken)
+	}
+}
+
+func TestWorkspaceEmptyStaysEmpty(t *testing.T) {
+	t.Setenv("CONTEXTPORT_WORKSPACE", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Workspace != "" {
+		t.Fatalf("Workspace = %q", cfg.Workspace)
+	}
+}
+
+func TestWorkspaceRelativeBecomesAbsolute(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("CONTEXTPORT_WORKSPACE", "repo")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "repo")
+	if cfg.Workspace != want {
+		t.Fatalf("Workspace = %q, want %q", cfg.Workspace, want)
+	}
+}
+
+func TestWorkspaceAbsoluteIsStored(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CONTEXTPORT_WORKSPACE", dir)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Workspace != dir {
+		t.Fatalf("Workspace = %q, want %q", cfg.Workspace, dir)
+	}
+}
+
+func TestWorkspaceAbsFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory mode")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Errorf("restore mode: %v", err)
+		}
+	})
+	t.Setenv("CONTEXTPORT_WORKSPACE", "repo")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected filepath.Abs error from Validate")
+	}
+}
+
+func TestMaxFileBytesOverrideAndValidation(t *testing.T) {
+	t.Setenv("CONTEXTPORT_MAX_FILE_BYTES", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxFileBytes != 1048576 {
+		t.Fatalf("empty MaxFileBytes = %d", cfg.MaxFileBytes)
+	}
+
+	t.Setenv("CONTEXTPORT_MAX_FILE_BYTES", "4096")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxFileBytes != 4096 {
+		t.Fatalf("MaxFileBytes = %d", cfg.MaxFileBytes)
+	}
+
+	t.Setenv("CONTEXTPORT_MAX_FILE_BYTES", "0")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected zero max file bytes to fail")
+	}
+	t.Setenv("CONTEXTPORT_MAX_FILE_BYTES", "-1")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected negative max file bytes to fail")
+	}
+	t.Setenv("CONTEXTPORT_MAX_FILE_BYTES", "nope")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid max file bytes to fail")
+	}
+}
+
+func TestHonorGitignoreParsed(t *testing.T) {
+	t.Setenv("CONTEXTPORT_HONOR_GITIGNORE", "off")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HonorGitignore {
+		t.Fatal("expected HonorGitignore false")
+	}
+
+	t.Setenv("CONTEXTPORT_HONOR_GITIGNORE", "yes")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.HonorGitignore {
+		t.Fatal("expected HonorGitignore true")
+	}
+
+	t.Setenv("CONTEXTPORT_HONOR_GITIGNORE", "maybe")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid boolean to fail")
 	}
 }
 
