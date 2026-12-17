@@ -109,6 +109,7 @@ func registerWorkspaceAPI(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("PUT /api/v1/changesets/{id}/files", h.changesetPutFile)
 	mux.HandleFunc("POST /api/v1/changesets/{id}/validate", h.changesetValidate)
 	mux.HandleFunc("GET /api/v1/changesets/{id}/diff", h.changesetDiff)
+	mux.HandleFunc("POST /api/v1/changesets/{id}/apply", h.changesetApply)
 	mux.HandleFunc("DELETE /api/v1/changesets/{id}", h.changesetDelete)
 }
 
@@ -405,6 +406,19 @@ func (h *handler) changesetDiff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"diff": diff})
 }
 
+func (h *handler) changesetApply(w http.ResponseWriter, r *http.Request) {
+	opened, ok := h.openWorkspaceWrite(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.stager().Apply(r.Context(), opened.ws, r.PathValue("id"), opened.cap.Scope)
+	if err != nil {
+		writeChangesetErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, applyPayload(result))
+}
+
 func (h *handler) changesetDelete(w http.ResponseWriter, r *http.Request) {
 	opened, ok := h.openWorkspaceWrite(w, r)
 	if !ok {
@@ -445,6 +459,19 @@ func decodeJSON(r *http.Request, dest any) error {
 }
 
 func writeChangesetErr(w http.ResponseWriter, err error) {
+	var rolled *changeset.Rollback
+	if errors.As(err, &rolled) {
+		writeRollback(w, rolled)
+		return
+	}
+	if errors.Is(err, changeset.ErrForbidden) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": workspaceForbidden})
+		return
+	}
+	if errors.Is(err, changeset.ErrNotValidated) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "not validated"})
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, changeset.ErrHidden) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": workspaceNotFound})
 		return
@@ -472,6 +499,61 @@ func writeChangesetErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeWorkspaceFailure(w)
+}
+
+func writeRollback(w http.ResponseWriter, rolled *changeset.Rollback) {
+	code := http.StatusConflict
+	if rolled.Status == "inconsistent" {
+		code = http.StatusInternalServerError
+	} else if errors.Is(rolled.Cause, changeset.ErrHidden) {
+		code = http.StatusNotFound
+	} else {
+		var rej *changeset.Rejection
+		if errors.As(rolled.Cause, &rej) {
+			code = http.StatusUnprocessableEntity
+		}
+	}
+	payload := map[string]any{
+		"status":      rolled.Status,
+		"rolled_back": rolled.RolledBack,
+		"files":       applyFiles(rolled.Files),
+	}
+	if code == http.StatusNotFound {
+		for _, file := range rolled.Files {
+			if file.CurrentSHA256 != "" || file.ResultSHA256 != "" {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": workspaceNotFound})
+				return
+			}
+		}
+	}
+	writeJSON(w, code, payload)
+}
+
+func applyPayload(result changeset.Result) map[string]any {
+	return map[string]any{
+		"status":      result.Status,
+		"diff":        result.Diff,
+		"rolled_back": result.RolledBack,
+		"files":       applyFiles(result.Files),
+	}
+}
+
+func applyFiles(files []changeset.FileResult) []map[string]string {
+	out := make([]map[string]string, 0, len(files))
+	for _, file := range files {
+		if !relativeAPIPath(file.Path) {
+			continue
+		}
+		item := map[string]string{"path": file.Path, "status": file.Status}
+		if file.ResultSHA256 != "" {
+			item["result_sha256"] = file.ResultSHA256
+		}
+		if file.CurrentSHA256 != "" {
+			item["current_sha256"] = file.CurrentSHA256
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func relativeAPIPath(rel string) bool {

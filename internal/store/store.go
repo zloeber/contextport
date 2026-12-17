@@ -364,6 +364,43 @@ func (s *Store) GetChangeset(ctx context.Context, id, workspaceID string) (Chang
 	return cs, err
 }
 
+func (s *Store) SetChangesetFileResult(ctx context.Context, changesetID, path, resultSHA256 string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE changeset_files SET result_sha256 = ? WHERE changeset_id = ? AND path = ?`,
+		resultSHA256, changesetID, path)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ApproveChangeset(ctx context.Context, id string, at time.Time) error {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error
+		FROM changesets WHERE id = ?`, id)
+	cs, err := scanChangeset(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !cs.ExpiresAt.After(at) {
+		return ErrNotFound
+	}
+	if cs.Status == "applied" || cs.AppliedAt != nil {
+		return fmt.Errorf("changeset is already applied")
+	}
+	return s.UpdateChangesetStatus(ctx, cs.ID, cs.WorkspaceID, "approved", "", at)
+}
+
 func (s *Store) UpdateChangesetStatus(ctx context.Context, id, workspaceID, status, errText string, at time.Time) error {
 	stamp := formatTime(at.UTC())
 	res, err := s.db.ExecContext(ctx, `

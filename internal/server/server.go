@@ -61,6 +61,7 @@ func (h *handler) operatorHandler() http.Handler {
 		mux.HandleFunc("POST /tunnel/start", h.tunnelStart)
 		mux.HandleFunc("POST /tunnel/stop", h.tunnelStop)
 	}
+	mux.HandleFunc("POST /changesets/{id}/approve", h.changesetApprove)
 	registerGuest(mux, h)
 	registerWorkspaceAPI(mux, h)
 	return wrap(h.cfg, h.logger, mux)

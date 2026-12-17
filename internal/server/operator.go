@@ -328,6 +328,21 @@ func (h *handler) tunnelStart(w http.ResponseWriter, r *http.Request) {
 	h.redirect(w, r, "notice", "Tunnel started.")
 }
 
+func (h *handler) changesetApprove(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	if h.store == nil {
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := h.store.ApproveChangeset(r.Context(), r.PathValue("id"), time.Now()); err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.redirect(w, r, "notice", "Change set approved.")
+}
+
 func (h *handler) tunnelStop(w http.ResponseWriter, r *http.Request) {
 	if h.tunnel == nil {
 		http.NotFound(w, r)
