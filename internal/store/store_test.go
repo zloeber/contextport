@@ -196,6 +196,37 @@ func TestWorkspaceMigrationDoesNotDropPublications(t *testing.T) {
 	}
 }
 
+func TestOpenDoesNotReadMigrationsFromWorkingDirectory(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	migrations := filepath.Join(dir, "migrations")
+	if err := os.Mkdir(migrations, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migrations, "0001_init.sql"), []byte("CREATE TABLE cwd_migration_marker (id TEXT);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migrations, "0002_workspace.sql"), []byte("CREATE TABLE cwd_migration_marker_v2 (id TEXT);\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	st := openAt(t, filepath.Join(t.TempDir(), "contextport.db"))
+	if tableNames(t, st.db)["cwd_migration_marker"] {
+		t.Fatal("Open applied SQL from the working directory")
+	}
+	requireTables(t, st.db, "repositories", "publications", "workspaces", "capabilities", "changesets", "changeset_files")
+	if versions := migrationVersions(t, st.db); len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
+		t.Fatalf("versions = %v", versions)
+	}
+}
+
 func TestMigrationRollsBackFailedStatement(t *testing.T) {
 	st := openTest(t)
 	err := applyMigration(context.Background(), st.db, migration{
