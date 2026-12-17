@@ -296,6 +296,57 @@ func TestWorkspaceUnknownBearerIsNotFound(t *testing.T) {
 	}
 }
 
+func TestWorkspaceExpiredCapabilityIsNotFound(t *testing.T) {
+	fx := newWorkspaceFixture(t, "read")
+	raw, hash, prefix, err := publish.NewToken()
+	if err != nil {
+		t.Fatalf("mint token: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := fx.st.CreateCapability(t.Context(), fx.ws.ID, hash, prefix, "read", now.Add(-time.Minute), now); err != nil {
+		t.Fatalf("create capability: %v", err)
+	}
+	rec := fx.get(fx.operator, "/api/v1/workspace", raw)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expired capability status = %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), raw) {
+		t.Fatalf("expired capability body contains the bearer token")
+	}
+}
+
+func TestWorkspaceRevokedCapabilityIsNotFound(t *testing.T) {
+	fx := newWorkspaceFixture(t, "read")
+	if err := fx.st.RevokeCapability(t.Context(), fx.cap.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("revoke capability: %v", err)
+	}
+	rec := fx.get(fx.operator, "/api/v1/workspace", fx.token)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("revoked capability status = %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), fx.token) {
+		t.Fatalf("revoked capability body contains the bearer token")
+	}
+}
+
+func TestWorkspaceReadScope(t *testing.T) {
+	if !workspaceReadScope("read") {
+		t.Fatalf("read scope rejected")
+	}
+	if !workspaceReadScope("propose") {
+		t.Fatalf("propose scope rejected")
+	}
+	if !workspaceReadScope("apply") {
+		t.Fatalf("apply scope rejected")
+	}
+	if workspaceReadScope("") {
+		t.Fatalf("empty scope allowed")
+	}
+	if workspaceReadScope("admin") {
+		t.Fatalf("admin scope allowed")
+	}
+}
+
 func TestWorkspaceProposeAndApplyCanRead(t *testing.T) {
 	propose := newWorkspaceFixture(t, "propose")
 	proposeRec := propose.get(propose.operator, "/api/v1/workspace", propose.token)
@@ -366,6 +417,7 @@ func TestWorkspaceMissingRootUsesFixedError(t *testing.T) {
 type workspaceFixture struct {
 	operator http.Handler
 	guest    http.Handler
+	st       *store.Store
 	root     string
 	token    string
 	hash     string
@@ -409,6 +461,7 @@ func newWorkspaceFixture(t *testing.T, scope string) workspaceFixture {
 	return workspaceFixture{
 		operator: NewHandler(cfg, logger, "test", deps),
 		guest:    NewGuestHandler(cfg, logger, "test", deps),
+		st:       st,
 		root:     root,
 		token:    raw,
 		hash:     hash,
