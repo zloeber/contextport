@@ -55,24 +55,22 @@ func TestCreateLinkRejectsWhileBusy(t *testing.T) {
 	client.Jar = jar
 
 	body := get(t, client, srv.URL+"/")
-	postForm(t, client, srv.URL+"/repos", url.Values{
-		"csrf":       {csrfFrom(t, body)},
-		"repository": {"contextport/handbook"},
-		"branch":     {"main"},
-		"deny":       {filter.DefaultDeny},
+	postForm(t, client, srv.URL+"/workspaces", url.Values{
+		"csrf": {csrfFrom(t, body)},
+		"deny": {filter.DefaultDeny},
 	})
 	dash := get(t, client, srv.URL+"/")
 	if !strings.Contains(dash, `data-once="link"`) {
 		t.Fatal("create link form is not marked single-submit")
 	}
-	repoID := repositoryID(t, dash)
+	repoID := workspaceID(t, dash)
 	if !h.links.begin(repoID) {
 		t.Fatal("could not mark repository busy")
 	}
 	busy := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, dash)},
-		"repository_id": {repoID},
-		"ttl":           {"1h"},
+		"csrf":         {csrfFrom(t, dash)},
+		"workspace_id": {repoID},
+		"ttl":          {"1h"},
 	})
 	if !strings.Contains(busy, linkBusyMessage) {
 		t.Fatalf("expected busy rejection, got %s", busy)
@@ -86,9 +84,9 @@ func TestCreateLinkRejectsWhileBusy(t *testing.T) {
 	}
 	h.links.end(repoID)
 	created := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, busy)},
-		"repository_id": {repoID},
-		"ttl":           {"1h"},
+		"csrf":         {csrfFrom(t, busy)},
+		"workspace_id": {repoID},
+		"ttl":          {"1h"},
 	})
 	if !strings.Contains(created, "Link created") {
 		t.Fatalf("expected a link after the gate cleared, got %s", created)

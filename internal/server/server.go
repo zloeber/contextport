@@ -52,7 +52,7 @@ func (h *handler) operatorHandler() http.Handler {
 	mux.HandleFunc("POST /login", h.loginPost)
 	mux.HandleFunc("POST /logout", h.logout)
 	mux.HandleFunc("GET /{$}", h.dashboard)
-	mux.HandleFunc("POST /repos", h.createRepo)
+	mux.HandleFunc("POST /workspaces", h.createWorkspace)
 	mux.HandleFunc("POST /repos/{id}/scan", h.scanRepo)
 	mux.HandleFunc("POST /repos/{id}/delete", h.deleteRepo)
 	mux.HandleFunc("POST /publications", h.createPublication)

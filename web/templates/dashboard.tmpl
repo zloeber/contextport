@@ -17,7 +17,7 @@
         <p class="tagline">Publish knowledge, not infrastructure.</p>
         <p class="status {{if .GitHubOK}}status-ok{{else}}status-warn{{end}}">{{.GitHubStatus}}</p>
         <dl class="rail-stats">
-          <div><dt>Repositories</dt><dd>{{len .Repos}}</dd></div>
+          <div><dt>Workspaces</dt><dd>{{len .Repos}}</dd></div>
           <div><dt>Publications</dt><dd>{{len .Pubs}}</dd></div>
         </dl>
         {{if .TunnelEnabled}}
@@ -63,17 +63,14 @@
         <div class="columns">
           <section aria-labelledby="repos-heading">
             <div class="section-head">
-              <h2 id="repos-heading">Repositories</h2>
+              <h2 id="repos-heading">Workspaces</h2>
             </div>
-            <form class="card form-grid" method="post" action="/repos">
+            <form class="card form-grid" method="post" action="/workspaces">
               <input type="hidden" name="csrf" value="{{.CSRF}}" />
-              <h3>Add a repository</h3>
-              {{if .Demo}}<p class="hint">Demo mode serves <strong>contextport/handbook</strong> from the binary.</p>{{end}}
-              <label>Repository
-                <input name="repository" placeholder="contextport/handbook" required />
-              </label>
-              <label>Branch
-                <input name="branch" placeholder="main" />
+              <h3>Add a workspace</h3>
+              {{if .Demo}}<p class="hint">Demo mode serves <strong>contextport/handbook</strong> from the binary. Leave the directory empty to use it.</p>{{end}}
+              <label>Directory
+                <input name="directory" placeholder="/path/to/repo" />
               </label>
               <label>Allow
                 <input name="allow" placeholder="docs/**, README.md" />
@@ -81,15 +78,15 @@
               <label>Deny
                 <input name="deny" value="{{.DefaultDeny}}" />
               </label>
-              <button type="submit">Add repository</button>
+              <button type="submit">Add workspace</button>
             </form>
 
-            {{if not .HasRepos}}<p class="empty">No repositories yet. The deny list hides common secret paths before a link is created.</p>{{end}}
+            {{if not .HasRepos}}<p class="empty">No workspaces yet. The deny list hides common secret paths before a link is created.</p>{{end}}
             {{range .Repos}}
             <article class="card repo-card">
               <header>
                 <h3>{{.Label}}</h3>
-                <p class="meta">{{.Branch}}{{if .Scanned}} · scanned {{.Scanned}}{{end}}</p>
+                <p class="meta">{{if .Directory}}{{.Directory}}{{end}}{{if .Branch}} · {{.Branch}}{{end}}{{if .Scanned}} · scanned {{.Scanned}}{{end}}</p>
               </header>
               <p class="rules"><span>Allow</span> {{if .Allow}}{{.Allow}}{{else}}everything else{{end}}</p>
               <p class="rules"><span>Deny</span> {{if .Deny}}{{.Deny}}{{else}}nothing{{end}}</p>
@@ -118,14 +115,24 @@
             <div class="section-head">
               <h2 id="pubs-heading">Publications</h2>
             </div>
-            {{if .HasRepos}}
             <form class="card form-grid" method="post" action="/publications" data-once="link">
               <input type="hidden" name="csrf" value="{{.CSRF}}" />
               <h3>Create a link</h3>
               <p class="hint">A secret scan runs first. High-risk files block the link.</p>
-              <label>Repository
-                <select name="repository_id">
-                  {{range .Repos}}<option value="{{.ID}}">{{.Label}} · {{.Branch}}</option>{{end}}
+              {{if .HasRepos}}
+              <label>Workspace
+                <select name="workspace_id">
+                  {{range .Repos}}<option value="{{.ID}}">{{.Label}}{{if .Branch}} · {{.Branch}}{{end}}</option>{{end}}
+                </select>
+              </label>
+              {{else}}
+              <p class="empty">Add a workspace before creating a guest link.</p>
+              {{end}}
+              <label>Scope
+                <select name="scope">
+                  <option value="read" selected>read</option>
+                  <option value="propose">propose</option>
+                  <option value="apply">apply</option>
                 </select>
               </label>
               <label>Lifetime
@@ -136,18 +143,15 @@
                   <option value="168h">7 days</option>
                 </select>
               </label>
-              <button type="submit">Create link</button>
+              {{if .HasRepos}}<button type="submit">Create link</button>{{end}}
             </form>
-            {{else}}
-            <p class="empty">Add a repository before creating a guest link.</p>
-            {{end}}
             {{range .Pubs}}
             <article class="card">
               <header class="pub-head">
                 <h3>{{.Label}}</h3>
                 <span class="pill pill-{{.Status}}">{{.Status}}</span>
               </header>
-              <p class="meta">Prefix {{.Prefix}} · until {{.Expires}}</p>
+              <p class="meta">{{.Scope}} · prefix {{.Prefix}} · until {{.Expires}}</p>
               {{if eq .Status "active"}}
               <form method="post" action="/publications/{{.ID}}/revoke">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}" />
@@ -158,6 +162,25 @@
             {{end}}
           </section>
         </div>
+
+        <section class="activity" aria-labelledby="changes-heading">
+          <h2 id="changes-heading">Change sets</h2>
+          {{if not .Changes}}<p class="empty">Open change sets show up here.</p>{{end}}
+          {{range .Changes}}
+          <article class="card">
+            <header class="pub-head">
+              <h3>{{.Label}}</h3>
+              <span class="pill">{{.Status}}</span>
+            </header>
+            {{if .NeedsApproval}}
+            <form method="post" action="/changesets/{{.ID}}/approve">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}" />
+              <button type="submit">Approve</button>
+            </form>
+            {{end}}
+          </article>
+          {{end}}
+        </section>
 
         <section class="activity" aria-labelledby="activity-heading">
           <h2 id="activity-heading">Recent access</h2>

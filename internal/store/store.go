@@ -353,6 +353,25 @@ func (s *Store) ListChangesetFiles(ctx context.Context, changesetID string) ([]C
 	return out, rows.Err()
 }
 
+func (s *Store) ListChangesets(ctx context.Context) ([]Changeset, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error
+		FROM changesets ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Changeset
+	for rows.Next() {
+		cs, err := scanChangeset(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, cs)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) GetChangeset(ctx context.Context, id, workspaceID string) (Changeset, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error

@@ -28,21 +28,19 @@ func TestDashboardAndGuestPublication(t *testing.T) {
 	if !strings.Contains(body, "ContextPort") || !strings.Contains(body, "contextport/handbook") {
 		t.Fatalf("dashboard missing expected copy: %s", body)
 	}
-	postForm(t, client, srv.URL+"/repos", url.Values{
-		"csrf":       {csrfFrom(t, body)},
-		"repository": {"contextport/handbook"},
-		"branch":     {"main"},
-		"allow":      {""},
-		"deny":       {filter.DefaultDeny},
+	postForm(t, client, srv.URL+"/workspaces", url.Values{
+		"csrf":  {csrfFrom(t, body)},
+		"allow": {""},
+		"deny":  {filter.DefaultDeny},
 	})
 	dash := get(t, client, srv.URL+"/")
 	if !strings.Contains(dash, "contextport/handbook") {
 		t.Fatalf("repository was not listed: %s", dash)
 	}
 	revealed := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, dash)},
-		"repository_id": {repositoryID(t, dash)},
-		"ttl":           {"1h"},
+		"csrf":         {csrfFrom(t, dash)},
+		"workspace_id": {workspaceID(t, dash)},
+		"ttl":          {"1h"},
 	})
 	link := guestLink(t, revealed)
 	page := get(t, client, link)
@@ -125,7 +123,7 @@ func TestOperatorLogin(t *testing.T) {
 		"csrf":     {csrfFrom(t, failed)},
 		"password": {"desk-token"},
 	})
-	if !strings.Contains(home, "Add a repository") {
+	if !strings.Contains(home, "Add a workspace") {
 		t.Fatalf("dashboard after login = %s", home)
 	}
 }
@@ -141,16 +139,15 @@ func TestBlockedPublication(t *testing.T) {
 	client := srv.Client()
 	client.Jar = jar
 	body := get(t, client, srv.URL+"/")
-	postForm(t, client, srv.URL+"/repos", url.Values{
-		"csrf":       {csrfFrom(t, body)},
-		"repository": {"contextport/handbook"},
-		"deny":       {""},
+	postForm(t, client, srv.URL+"/workspaces", url.Values{
+		"csrf": {csrfFrom(t, body)},
+		"deny": {""},
 	})
 	dash := get(t, client, srv.URL+"/")
 	blocked := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, dash)},
-		"repository_id": {repositoryID(t, dash)},
-		"ttl":           {"24h"},
+		"csrf":         {csrfFrom(t, dash)},
+		"workspace_id": {workspaceID(t, dash)},
+		"ttl":          {"24h"},
 	})
 	if !strings.Contains(blocked, "Publication blocked") {
 		t.Fatalf("expected block, got %s", blocked)
@@ -201,12 +198,12 @@ func clientDo(t *testing.T, client *http.Client, method, rawURL string, body io.
 	return res
 }
 
-func repositoryID(t *testing.T, body string) string {
+func workspaceID(t *testing.T, body string) string {
 	t.Helper()
-	const key = `name="repository_id"`
+	const key = `name="workspace_id"`
 	i := strings.Index(body, key)
 	if i < 0 {
-		t.Fatalf("repository select not found")
+		t.Fatalf("workspace select not found")
 	}
 	const opt = `value="`
 	j := strings.Index(body[i:], opt)

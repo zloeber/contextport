@@ -50,11 +50,13 @@ func TestGuestListenerIsGuestOnly(t *testing.T) {
 			t.Fatalf("GET %s status = %d", path, rec.Code)
 		}
 	}
-	postRepos := httptest.NewRequest(http.MethodPost, "/repos", nil)
-	postRec := httptest.NewRecorder()
-	handler.ServeHTTP(postRec, postRepos)
-	if postRec.Code != http.StatusNotFound {
-		t.Fatalf("POST /repos status = %d", postRec.Code)
+	for _, path := range []string{"/repos", "/workspaces"} {
+		postReq := httptest.NewRequest(http.MethodPost, path, nil)
+		postRec := httptest.NewRecorder()
+		handler.ServeHTTP(postRec, postReq)
+		if postRec.Code != http.StatusNotFound {
+			t.Fatalf("POST %s status = %d", path, postRec.Code)
+		}
 	}
 	postGuest := httptest.NewRequest(http.MethodPost, "/s/token/", nil)
 	guestRec := httptest.NewRecorder()
@@ -126,17 +128,15 @@ func TestRevealUsesTunnelOrigin(t *testing.T) {
 	if !strings.Contains(body, "https://abc.trycloudflare.com") || !strings.Contains(body, "Stop tunnel") {
 		t.Fatalf("dashboard = %s", body)
 	}
-	postForm(t, client, srv.URL+"/repos", url.Values{
-		"csrf":       {csrfFrom(t, body)},
-		"repository": {"contextport/handbook"},
-		"branch":     {"main"},
-		"deny":       {filter.DefaultDeny},
+	postForm(t, client, srv.URL+"/workspaces", url.Values{
+		"csrf": {csrfFrom(t, body)},
+		"deny": {filter.DefaultDeny},
 	})
 	dash := get(t, client, srv.URL+"/")
 	revealed := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, dash)},
-		"repository_id": {repositoryID(t, dash)},
-		"ttl":           {"1h"},
+		"csrf":         {csrfFrom(t, dash)},
+		"workspace_id": {workspaceID(t, dash)},
+		"ttl":          {"1h"},
 	})
 	link := guestLink(t, revealed)
 	if !strings.HasPrefix(link, "https://abc.trycloudflare.com/s/") {
@@ -150,9 +150,9 @@ func TestRevealUsesTunnelOrigin(t *testing.T) {
 
 	stoppedPage := postForm(t, client, srv.URL+"/tunnel/stop", url.Values{"csrf": {csrfFrom(t, get(t, client, srv.URL+"/"))}})
 	next := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, stoppedPage)},
-		"repository_id": {repositoryID(t, stoppedPage)},
-		"ttl":           {"1h"},
+		"csrf":         {csrfFrom(t, stoppedPage)},
+		"workspace_id": {workspaceID(t, stoppedPage)},
+		"ttl":          {"1h"},
 	})
 	local := guestLink(t, next)
 	if !strings.HasPrefix(local, srv.URL+"/s/") {
