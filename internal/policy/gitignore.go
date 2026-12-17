@@ -3,8 +3,11 @@ package policy
 import (
 	"path"
 	"strings"
-	"unicode/utf8"
 )
+
+// maxGitignorePatternLen is the longest pattern this process will evaluate.
+// A longer pattern is not applied, so it neither hides nor unhides a path.
+const maxGitignorePatternLen = 128
 
 // Rule is one parsed gitignore line.
 type Rule struct {
@@ -94,10 +97,8 @@ func pathFromBase(base, rel string) (string, bool) {
 }
 
 func matchRule(rule Rule, target string, isDir bool) bool {
-	// An over-bound pattern is not evaluated. A non-negated rule hides the
-	// path. A negation does not unhide it.
-	if !boundedPattern(rule.Pattern) {
-		return !rule.Negate
+	if len(rule.Pattern) > maxGitignorePatternLen {
+		return false
 	}
 	if rule.DirOnly {
 		return matchDirOnly(rule, target, isDir)
@@ -156,49 +157,43 @@ func matchSegs(pat, segs []string) bool {
 	return matchSegs(pat[1:], segs[1:])
 }
 
-const (
-	maxGitignorePatternLen = 128
-	maxGitignoreStars      = 4
-)
-
-func boundedPattern(pattern string) bool {
-	return len(pattern) <= maxGitignorePatternLen && strings.Count(pattern, "*") <= maxGitignoreStars
-}
-
+// wildMatch reports whether pat matches s. * and ? do not cross '/'.
+// Matching is O(len(pat) * len(s)). A pattern past the length cap does not match.
 func wildMatch(pat, s string) bool {
-	if !boundedPattern(pat) {
+	if len(pat) > maxGitignorePatternLen {
 		return false
 	}
-	return wildMatchRun(pat, s)
-}
-
-func wildMatchRun(pat, s string) bool {
-	for len(pat) > 0 {
-		switch pat[0] {
+	pr := []rune(pat)
+	sr := []rune(s)
+	n, m := len(pr), len(sr)
+	prev := make([]bool, m+1)
+	cur := make([]bool, m+1)
+	prev[0] = true
+	for i := 0; i < n; i++ {
+		clear(cur)
+		switch pr[i] {
 		case '*':
-			pat = pat[1:]
-			for i := 0; ; i++ {
-				if wildMatchRun(pat, s[i:]) {
-					return true
+			cur[0] = prev[0]
+			for j := 1; j <= m; j++ {
+				if sr[j-1] == '/' {
+					cur[j] = prev[j]
+					continue
 				}
-				if i >= len(s) || s[i] == '/' {
-					return false
-				}
+				cur[j] = prev[j] || cur[j-1]
 			}
 		case '?':
-			if s == "" || s[0] == '/' {
-				return false
+			for j := 1; j <= m; j++ {
+				if sr[j-1] == '/' {
+					continue
+				}
+				cur[j] = prev[j-1]
 			}
-			_, size := utf8.DecodeRuneInString(s)
-			pat = pat[1:]
-			s = s[size:]
 		default:
-			if s == "" || pat[0] != s[0] {
-				return false
+			for j := 1; j <= m; j++ {
+				cur[j] = prev[j-1] && sr[j-1] == pr[i]
 			}
-			pat = pat[1:]
-			s = s[1:]
 		}
+		prev, cur = cur, prev
 	}
-	return s == ""
+	return prev[m]
 }

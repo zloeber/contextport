@@ -281,12 +281,25 @@ func TestOverBoundGitignoreStillHides(t *testing.T) {
 	if !Ignored(rules, "src/build/out/foo.o", false) {
 		t.Fatalf("expected src/build/out/foo.o to be ignored")
 	}
-	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
-		t.Fatalf("over-bound match took %s", elapsed)
+	if !Ignored(rules, "build/x/file.o", false) {
+		t.Fatalf("expected build/x/file.o to be ignored")
 	}
-	negated := ParseGitignore("", "*.o\n!**/build/**/*.o\n")
-	if !Ignored(negated, "build/foo.o", false) {
-		t.Fatalf("over-bound negation unhid build/foo.o")
+	if Ignored(rules, "README.md", false) {
+		t.Fatalf("expected README.md not to be ignored")
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("multi-star match took %s", elapsed)
+	}
+	parent := ParseGitignore("", "build\n!**/build/**/*.o\n")
+	if !Ignored(parent, "build/x/file.o", false) {
+		t.Fatalf("negation unhid a file under an excluded directory")
+	}
+	only := ParseGitignore("", "!**/build/**/*.o\n")
+	if Ignored(only, "README.md", false) {
+		t.Fatalf("negation hid an unrelated file")
+	}
+	if Ignored(only, "notes.txt", false) {
+		t.Fatalf("negation hid notes.txt")
 	}
 }
 
