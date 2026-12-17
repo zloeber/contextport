@@ -105,7 +105,9 @@ func registerStatic(mux *http.ServeMux) {
 
 func registerGuest(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("GET /s/{token}", h.guestRedirect)
-	mux.HandleFunc("GET /s/{token}/{$}", h.guestPage)
+	mux.HandleFunc("GET /s/{token}/{$}", h.guestGuide)
+	mux.HandleFunc("GET /s/{token}/browse", h.guestPage)
+	mux.HandleFunc("GET /s/{token}/browse/", h.guestPage)
 	mux.HandleFunc("GET /s/{token}/api/tree", h.guestTree)
 	mux.HandleFunc("GET /s/{token}/api/blob", h.guestBlob)
 	mux.HandleFunc("GET /s/{token}/api/commits", h.guestCommits)

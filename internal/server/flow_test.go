@@ -46,8 +46,25 @@ func TestDashboardAndGuestPublication(t *testing.T) {
 	})
 	link := guestLink(t, revealed)
 	page := get(t, client, link)
-	if !strings.Contains(page, "contextport/handbook") || !strings.Contains(page, "guest.js") {
-		t.Fatalf("guest page = %s", page)
+	if !strings.Contains(page, "contextport/handbook") || !strings.Contains(page, "Do not ask for a GitHub token.") {
+		t.Fatalf("guide = %s", page)
+	}
+	if !strings.Contains(page, "/api/tree") || !strings.Contains(page, "/api/blob") || !strings.Contains(page, "/api/commits") {
+		t.Fatalf("guide missing endpoints: %s", page)
+	}
+	if !strings.Contains(page, "File browser") || !strings.Contains(page, "/browse") {
+		t.Fatalf("guide missing browser link: %s", page)
+	}
+	if strings.Contains(page, "guest.js") || strings.Contains(page, "ContextPort handbook") {
+		t.Fatalf("guide leaked the browser or file body: %s", page)
+	}
+	browse := get(t, client, strings.TrimRight(link, "/")+"/browse")
+	if !strings.Contains(browse, "guest.js") || !strings.Contains(browse, "contextport/handbook") {
+		t.Fatalf("browse = %s", browse)
+	}
+	browseSlash := get(t, client, strings.TrimRight(link, "/")+"/browse/")
+	if !strings.Contains(browseSlash, "guest.js") {
+		t.Fatalf("browse slash = %s", browseSlash)
 	}
 	tree := get(t, client, strings.TrimRight(link, "/")+"/api/tree")
 	if strings.Contains(tree, ".env") || strings.Contains(tree, "secrets/note.txt") {

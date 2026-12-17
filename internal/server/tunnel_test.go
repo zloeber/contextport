@@ -64,6 +64,12 @@ func TestGuestListenerIsGuestOnly(t *testing.T) {
 	if guestRec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST guest status = %d", guestRec.Code)
 	}
+	postBrowse := httptest.NewRequest(http.MethodPost, "/s/token/browse", nil)
+	browseRec := httptest.NewRecorder()
+	handler.ServeHTTP(browseRec, postBrowse)
+	if browseRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST browse status = %d", browseRec.Code)
+	}
 }
 
 func TestTunnelRoutesWithoutControllerAreNotFound(t *testing.T) {
