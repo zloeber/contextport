@@ -132,7 +132,12 @@ func execGit(ctx context.Context, root string, args ...string) ([]byte, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = io.Discard
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		subcommand := strings.Join(args, " ")
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return nil, fmt.Errorf("git %s: %w", subcommand, err)
+		}
+		return nil, fmt.Errorf("git %s failed", subcommand)
 	}
 	return stdout.Bytes(), nil
 }

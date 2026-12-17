@@ -103,6 +103,18 @@ func TestInspectNonRepoErrorOmitsRoot(t *testing.T) {
 	assertErrorOmitsRoot(t, err, dir)
 }
 
+func TestInspectMissingDirectoryOmitsRoot(t *testing.T) {
+	requireGit(t)
+	parent := t.TempDir()
+	missing := filepath.Join(parent, "missing")
+
+	meta, err := Inspect(context.Background(), missing)
+	if err == nil {
+		t.Fatalf("Inspect(missing) = %+v, want error", meta)
+	}
+	assertErrorOmitsRoot(t, err, parent)
+}
+
 func TestInspectDoesNotChangeHeadOrDirtyFile(t *testing.T) {
 	dir := initRepo(t)
 	dirty := filepath.Join(dir, "dirty.txt")
