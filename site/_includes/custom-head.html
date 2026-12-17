@@ -1,0 +1,12 @@
+<script>
+  (function () {
+    var theme = "dark";
+    try {
+      var saved = localStorage.getItem("contextport-theme");
+      if (saved === "light" || saved === "dark") theme = saved;
+    } catch (err) {}
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+</script>
+<link rel="stylesheet" href="{{ '/assets/css/site.css' | relative_url }}">
+<script src="{{ '/assets/js/site.js' | relative_url }}" defer></script>

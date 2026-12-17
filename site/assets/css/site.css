@@ -1,0 +1,156 @@
+html[data-theme="dark"] {
+  color-scheme: dark;
+  background: #12161c;
+}
+
+html[data-theme="dark"] body {
+  color: #e6e8eb;
+  background: #12161c;
+}
+
+html[data-theme="dark"] .site-header {
+  background: #10141a;
+  border-top-color: #8fbfa8;
+  border-bottom-color: #2a313b;
+}
+
+html[data-theme="dark"] .site-title,
+html[data-theme="dark"] .site-title:visited,
+html[data-theme="dark"] .site-nav .page-link,
+html[data-theme="dark"] h1,
+html[data-theme="dark"] h2,
+html[data-theme="dark"] h3,
+html[data-theme="dark"] h4 {
+  color: #f2f4f6;
+}
+
+html[data-theme="dark"] a {
+  color: #9dceb4;
+}
+
+html[data-theme="dark"] a:visited {
+  color: #b7d9c8;
+}
+
+html[data-theme="dark"] a:hover {
+  color: #d5eee2;
+}
+
+html[data-theme="dark"] .site-footer,
+html[data-theme="dark"] .footer-col-wrapper {
+  color: #a8b0ba;
+  border-top-color: #2a313b;
+}
+
+html[data-theme="dark"] blockquote {
+  color: #a8b0ba;
+  border-left-color: #3a4452;
+}
+
+html[data-theme="dark"] code,
+html[data-theme="dark"] pre {
+  color: #e6e8eb;
+  background: #1b2129;
+  border-color: #2c343f;
+}
+
+html[data-theme="dark"] pre code {
+  background: transparent;
+  border: 0;
+}
+
+html[data-theme="dark"] .highlight,
+html[data-theme="dark"] .highlighter-rouge .highlight {
+  background: #1b2129;
+}
+
+html[data-theme="dark"] table {
+  color: #e6e8eb;
+  border-color: #2c343f;
+}
+
+html[data-theme="dark"] table tr:nth-child(even) {
+  background: #181d24;
+}
+
+html[data-theme="dark"] table th,
+html[data-theme="dark"] table td {
+  border-color: #2c343f;
+}
+
+html[data-theme="dark"] table th {
+  background: #1c222b;
+}
+
+html[data-theme="dark"] .site-nav .menu-icon > svg {
+  fill: #e6e8eb;
+}
+
+@media screen and (max-width: 600px) {
+  html[data-theme="dark"] .site-nav {
+    background: #10141a;
+    border-color: #2c343f;
+  }
+}
+
+.theme-toggle {
+  float: right;
+  margin: 15px 0 0 12px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: #222;
+  background: #fff;
+  border: 1px solid #c8c8c8;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+html[data-theme="dark"] .theme-toggle {
+  color: #e6e8eb;
+  background: #1c222b;
+  border-color: #3a4452;
+}
+
+@media screen and (max-width: 600px) {
+  .theme-toggle {
+    position: absolute;
+    top: 12px;
+    right: 58px;
+    float: none;
+    margin: 0;
+  }
+}
+
+.mermaid {
+  margin: 0 0 15px;
+  overflow-x: auto;
+}
+
+html[data-theme="dark"] .mermaid {
+  padding: 12px;
+  background: #10151b;
+  border: 1px solid #2c343f;
+  border-radius: 8px;
+}
+
+.mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.diagram-fallback {
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+html[data-theme="dark"] .diagram-fallback {
+  padding: 16px;
+  color: #d5dde6;
+  background: #10151b;
+  border: 1px solid #2c343f;
+  border-radius: 8px;
+}
