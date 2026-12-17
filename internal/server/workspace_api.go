@@ -1,14 +1,18 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"path/filepath"
 	"regexp/syntax"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zloeber/contextport/internal/capability"
+	"github.com/zloeber/contextport/internal/changeset"
 	"github.com/zloeber/contextport/internal/filter"
 	"github.com/zloeber/contextport/internal/policy"
 	"github.com/zloeber/contextport/internal/store"
@@ -101,6 +105,11 @@ func registerWorkspaceAPI(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("GET /api/v1/blob", h.workspaceBlob)
 	mux.HandleFunc("GET /api/v1/search", h.workspaceSearch)
 	mux.HandleFunc("GET /api/v1/status", h.workspaceStatus)
+	mux.HandleFunc("POST /api/v1/changesets", h.changesetCreate)
+	mux.HandleFunc("PUT /api/v1/changesets/{id}/files", h.changesetPutFile)
+	mux.HandleFunc("POST /api/v1/changesets/{id}/validate", h.changesetValidate)
+	mux.HandleFunc("GET /api/v1/changesets/{id}/diff", h.changesetDiff)
+	mux.HandleFunc("DELETE /api/v1/changesets/{id}", h.changesetDelete)
 }
 
 func (h *handler) workspaceGet(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +311,179 @@ func searchLimit(r *http.Request) (int, bool) {
 
 func writeWorkspaceFailure(w http.ResponseWriter) {
 	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": workspaceReadError})
+}
+
+func (h *handler) changesetCreate(w http.ResponseWriter, r *http.Request) {
+	opened, ok := h.openWorkspaceWrite(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		TTLSeconds *int64 `json:"ttl_seconds"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	ttl := changeset.DefaultTTL()
+	if body.TTLSeconds != nil {
+		maxSeconds := int64(changeset.MaxTTL() / time.Second)
+		if *body.TTLSeconds <= 0 || *body.TTLSeconds > maxSeconds {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+			return
+		}
+		ttl = time.Duration(*body.TTLSeconds) * time.Second
+	}
+	cs, err := h.stager().Create(r.Context(), opened.ws.ID, opened.cap.ID, ttl)
+	if err != nil {
+		writeChangesetErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"id":         cs.ID,
+		"status":     cs.Status,
+		"expires_at": cs.ExpiresAt.UTC().Format(time.RFC3339),
+	})
+}
+
+func (h *handler) changesetPutFile(w http.ResponseWriter, r *http.Request) {
+	opened, ok := h.openWorkspaceWrite(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+	var body struct {
+		Path       string `json:"path"`
+		Operation  string `json:"operation"`
+		BaseSHA256 string `json:"base_sha256"`
+		Content    string `json:"content"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	file := changeset.File{
+		Path:       body.Path,
+		Operation:  body.Operation,
+		BaseSHA256: body.BaseSHA256,
+		Content:    []byte(body.Content),
+	}
+	if err := h.stager().Stage(r.Context(), opened.ws, r.PathValue("id"), file); err != nil {
+		writeChangesetErr(w, err)
+		return
+	}
+	payload := map[string]string{"operation": body.Operation}
+	if relativeAPIPath(body.Path) {
+		payload["path"] = body.Path
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (h *handler) changesetValidate(w http.ResponseWriter, r *http.Request) {
+	opened, ok := h.openWorkspaceWrite(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if err := h.stager().Validate(r.Context(), opened.ws, id); err != nil {
+		writeChangesetErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "validated"})
+}
+
+func (h *handler) changesetDiff(w http.ResponseWriter, r *http.Request) {
+	opened, ok := h.openWorkspaceWrite(w, r)
+	if !ok {
+		return
+	}
+	diff, err := h.stager().Diff(r.Context(), opened.ws, r.PathValue("id"))
+	if err != nil {
+		writeChangesetErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"diff": diff})
+}
+
+func (h *handler) changesetDelete(w http.ResponseWriter, r *http.Request) {
+	opened, ok := h.openWorkspaceWrite(w, r)
+	if !ok {
+		return
+	}
+	if err := h.stager().Delete(r.Context(), opened.ws.ID, r.PathValue("id")); err != nil {
+		writeChangesetErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) stager() *changeset.Stager {
+	return &changeset.Stager{Store: h.store, DataDir: h.cfg.Storage.DataDir}
+}
+
+func (h *handler) openWorkspaceWrite(w http.ResponseWriter, r *http.Request) (workspaceGate, bool) {
+	opened, ok := h.openWorkspace(w, r)
+	if !ok {
+		return workspaceGate{}, false
+	}
+	if opened.cap.Scope != "propose" && opened.cap.Scope != "apply" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": workspaceForbidden})
+		return workspaceGate{}, false
+	}
+	return opened, true
+}
+
+func decodeJSON(r *http.Request, dest any) error {
+	if r.Body == nil {
+		return nil
+	}
+	err := json.NewDecoder(r.Body).Decode(dest)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
+func writeChangesetErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": workspaceNotFound})
+		return
+	}
+	if errors.Is(err, changeset.ErrInvalid) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	var rej *changeset.Rejection
+	if errors.As(err, &rej) {
+		payload := map[string]string{"code": rej.Code}
+		if relativeAPIPath(rej.Path) {
+			payload["path"] = rej.Path
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, payload)
+		return
+	}
+	var conflict *changeset.Conflict
+	if errors.As(err, &conflict) {
+		payload := map[string]string{"error": "conflict", "current_sha256": conflict.CurrentSHA256}
+		if relativeAPIPath(conflict.Path) {
+			payload["path"] = conflict.Path
+		}
+		writeJSON(w, http.StatusConflict, payload)
+		return
+	}
+	writeWorkspaceFailure(w)
+}
+
+func relativeAPIPath(rel string) bool {
+	if rel == "" || filepath.IsAbs(rel) || strings.Contains(rel, `\`) || strings.ContainsRune(rel, 0) {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func writeWorkspaceReadErr(w http.ResponseWriter, err error) {

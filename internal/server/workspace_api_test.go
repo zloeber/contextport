@@ -412,11 +412,250 @@ func TestWorkspaceMissingRootUsesFixedError(t *testing.T) {
 	}
 }
 
+func TestChangesetProposeStageValidateDiff(t *testing.T) {
+	fx := newWorkspaceFixture(t, "propose")
+	original := readRepoFileHTTP(t, fx.root, "README.md")
+	readmeHash := hashBytes(t, original)
+
+	created := fx.send(fx.operator, http.MethodPost, "/api/v1/changesets", fx.token, map[string]any{})
+	if created.Code != http.StatusOK {
+		t.Fatalf("create status = %d body = %s", created.Code, redactWorkspace(created.Body.String(), fx))
+	}
+	var opened struct {
+		ID        string `json:"id"`
+		Status    string `json:"status"`
+		ExpiresAt string `json:"expires_at"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &opened); err != nil {
+		t.Fatalf("create json: %v", err)
+	}
+	if opened.Status != "open" || opened.ID == "" {
+		t.Fatalf("create = %+v", opened)
+	}
+	expires, err := time.Parse(time.RFC3339, opened.ExpiresAt)
+	if err != nil {
+		t.Fatalf("expires_at: %v", err)
+	}
+	life := time.Until(expires)
+	if life < 23*time.Hour || life > 24*time.Hour+time.Minute {
+		t.Fatalf("default ttl = %s", life)
+	}
+	stageDir := filepath.Join(fx.dataDir, "staging", opened.ID)
+	info, err := os.Stat(stageDir)
+	if err != nil {
+		t.Fatalf("stat staging: %v", err)
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("staging mode = %o", info.Mode().Perm())
+	}
+	stageRel, err := filepath.Rel(fx.root, stageDir)
+	if err != nil || !strings.HasPrefix(stageRel, "..") {
+		t.Fatalf("staging dir is inside the work tree")
+	}
+
+	tooLong := fx.send(fx.operator, http.MethodPost, "/api/v1/changesets", fx.token, map[string]any{"ttl_seconds": 7*24*3600 + 1})
+	if tooLong.Code != http.StatusBadRequest {
+		t.Fatalf("ttl max status = %d body = %s", tooLong.Code, redactWorkspace(tooLong.Body.String(), fx))
+	}
+	if strings.Contains(tooLong.Body.String(), fx.root) || strings.Contains(tooLong.Body.String(), fx.token) {
+		t.Fatalf("ttl error leaks the workspace or the token")
+	}
+
+	denied := fx.send(fx.operator, http.MethodPut, "/api/v1/changesets/"+opened.ID+"/files", fx.token, map[string]any{
+		"path":        ".env",
+		"operation":   "replace",
+		"base_sha256": hashBytes(t, []byte("SECRET=1\n")),
+		"content":     "SECRET=2\n",
+	})
+	if denied.Code != http.StatusUnprocessableEntity {
+		t.Fatalf(".env status = %d body = %s", denied.Code, redactWorkspace(denied.Body.String(), fx))
+	}
+	deniedBody := denied.Body.String()
+	if strings.Contains(deniedBody, fx.root) || strings.Contains(deniedBody, fx.token) || strings.Contains(deniedBody, "SECRET") {
+		t.Fatalf(".env response leaks the workspace, the token, or the file")
+	}
+	var deniedPayload map[string]string
+	if err := json.Unmarshal(denied.Body.Bytes(), &deniedPayload); err != nil {
+		t.Fatalf(".env json: %v", err)
+	}
+	if deniedPayload["code"] != "mandatory-deny" || deniedPayload["path"] != ".env" {
+		t.Fatalf(".env payload = %+v", deniedPayload)
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, ".env"), []byte("SECRET=1\n")) {
+		t.Fatalf(".env was modified")
+	}
+
+	mismatch := fx.send(fx.operator, http.MethodPut, "/api/v1/changesets/"+opened.ID+"/files", fx.token, map[string]any{
+		"path":        "README.md",
+		"operation":   "replace",
+		"base_sha256": strings.Repeat("ab", 32),
+		"content":     "staged\n",
+	})
+	if mismatch.Code != http.StatusOK {
+		t.Fatalf("stage mismatch status = %d body = %s", mismatch.Code, redactWorkspace(mismatch.Body.String(), fx))
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, "README.md"), original) {
+		t.Fatalf("stage wrote README.md")
+	}
+	badValidate := fx.send(fx.operator, http.MethodPost, "/api/v1/changesets/"+opened.ID+"/validate", fx.token, map[string]any{})
+	if badValidate.Code != http.StatusConflict {
+		t.Fatalf("validate mismatch status = %d body = %s", badValidate.Code, redactWorkspace(badValidate.Body.String(), fx))
+	}
+	if strings.Contains(badValidate.Body.String(), fx.root) || strings.Contains(badValidate.Body.String(), fx.token) {
+		t.Fatalf("conflict leaks the workspace or the token")
+	}
+	var conflict struct {
+		Path          string `json:"path"`
+		CurrentSHA256 string `json:"current_sha256"`
+	}
+	if err := json.Unmarshal(badValidate.Body.Bytes(), &conflict); err != nil {
+		t.Fatalf("conflict json: %v", err)
+	}
+	if conflict.Path != "README.md" || conflict.CurrentSHA256 != readmeHash {
+		t.Fatalf("conflict = %+v", conflict)
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, "README.md"), original) {
+		t.Fatalf("conflict wrote README.md")
+	}
+
+	replaced := fx.send(fx.operator, http.MethodPut, "/api/v1/changesets/"+opened.ID+"/files", fx.token, map[string]any{
+		"path":        "README.md",
+		"operation":   "replace",
+		"base_sha256": readmeHash,
+		"content":     "goodbye\n",
+	})
+	if replaced.Code != http.StatusOK {
+		t.Fatalf("replace status = %d body = %s", replaced.Code, redactWorkspace(replaced.Body.String(), fx))
+	}
+	createdFile := fx.send(fx.operator, http.MethodPut, "/api/v1/changesets/"+opened.ID+"/files", fx.token, map[string]any{
+		"path":      "notes/draft.txt",
+		"operation": "create",
+		"content":   "draft\n",
+	})
+	if createdFile.Code != http.StatusOK {
+		t.Fatalf("create file status = %d body = %s", createdFile.Code, redactWorkspace(createdFile.Body.String(), fx))
+	}
+	if _, statErr := os.Stat(filepath.Join(fx.root, "notes", "draft.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("create file wrote the work tree: %v", statErr)
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, "README.md"), original) {
+		t.Fatalf("replace wrote README.md")
+	}
+
+	validated := fx.send(fx.operator, http.MethodPost, "/api/v1/changesets/"+opened.ID+"/validate", fx.token, map[string]any{})
+	if validated.Code != http.StatusOK {
+		t.Fatalf("validate status = %d body = %s", validated.Code, redactWorkspace(validated.Body.String(), fx))
+	}
+	var validatedBody struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(validated.Body.Bytes(), &validatedBody); err != nil {
+		t.Fatalf("validate json: %v", err)
+	}
+	if validatedBody.Status != "validated" {
+		t.Fatalf("validated status = %q", validatedBody.Status)
+	}
+	if _, statErr := os.Stat(filepath.Join(fx.root, "notes", "draft.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("validate wrote the work tree: %v", statErr)
+	}
+
+	diffRec := fx.send(fx.guest, http.MethodGet, "/api/v1/changesets/"+opened.ID+"/diff", fx.token, nil)
+	if diffRec.Code != http.StatusOK {
+		t.Fatalf("diff status = %d body = %s", diffRec.Code, redactWorkspace(diffRec.Body.String(), fx))
+	}
+	diffBody := diffRec.Body.String()
+	if strings.Contains(diffBody, fx.root) || strings.Contains(diffBody, fx.token) {
+		t.Fatalf("diff leaks the workspace or the token")
+	}
+	var diffPayload struct {
+		Diff string `json:"diff"`
+	}
+	if err := json.Unmarshal(diffRec.Body.Bytes(), &diffPayload); err != nil {
+		t.Fatalf("diff json: %v", err)
+	}
+	if !strings.Contains(diffPayload.Diff, "notes/draft.txt") || !strings.Contains(diffPayload.Diff, "\n+draft\n") {
+		t.Fatalf("diff = %q", diffPayload.Diff)
+	}
+	if !strings.Contains(diffPayload.Diff, "README.md") || !strings.Contains(diffPayload.Diff, "\n-hello\n") || !strings.Contains(diffPayload.Diff, "\n+goodbye\n") {
+		t.Fatalf("diff = %q", diffPayload.Diff)
+	}
+
+	reader := newWorkspaceFixture(t, "read")
+	forbidden := reader.send(reader.operator, http.MethodPost, "/api/v1/changesets", reader.token, map[string]any{})
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("read create status = %d", forbidden.Code)
+	}
+	for _, target := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPut, "/api/v1/changesets/" + opened.ID + "/files"},
+		{http.MethodPost, "/api/v1/changesets/" + opened.ID + "/validate"},
+		{http.MethodGet, "/api/v1/changesets/" + opened.ID + "/diff"},
+		{http.MethodDelete, "/api/v1/changesets/" + opened.ID},
+	} {
+		rec := reader.send(reader.guest, target.method, target.path, reader.token, map[string]any{})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("read %s %s status = %d", target.method, target.path, rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), reader.root) || strings.Contains(rec.Body.String(), reader.token) || strings.Contains(rec.Body.String(), fx.root) {
+			t.Fatalf("read %s body leaks a workspace or the token", target.method)
+		}
+	}
+
+	otherRoot := initWorkspaceRepo(t)
+	otherWS, err := fx.st.CreateWorkspace(t.Context(), "other", otherRoot, true, 1048576, "", "")
+	if err != nil {
+		t.Fatalf("create other workspace: %v", err)
+	}
+	otherRaw, otherHash, otherPrefix, err := capability.NewToken()
+	if err != nil {
+		t.Fatalf("mint other token: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := fx.st.CreateCapability(t.Context(), otherWS.ID, otherHash, otherPrefix, "propose", now.Add(time.Hour), now); err != nil {
+		t.Fatalf("create other capability: %v", err)
+	}
+	foreign := fx.send(fx.operator, http.MethodGet, "/api/v1/changesets/"+opened.ID+"/diff", otherRaw, nil)
+	if foreign.Code != http.StatusNotFound {
+		t.Fatalf("foreign diff status = %d body = %s", foreign.Code, redactWorkspace(foreign.Body.String(), fx))
+	}
+	foreignBody := foreign.Body.String()
+	if strings.Contains(foreignBody, fx.root) || strings.Contains(foreignBody, otherRoot) || strings.Contains(foreignBody, fx.token) || strings.Contains(foreignBody, otherRaw) {
+		t.Fatalf("foreign diff leaks a workspace or a token")
+	}
+
+	apply := newWorkspaceFixture(t, "apply")
+	applyRec := apply.send(apply.guest, http.MethodPost, "/api/v1/changesets", apply.token, map[string]any{"ttl_seconds": 3600})
+	if applyRec.Code != http.StatusOK {
+		t.Fatalf("apply create status = %d body = %s", applyRec.Code, redactWorkspace(applyRec.Body.String(), apply))
+	}
+
+	removed := fx.send(fx.operator, http.MethodDelete, "/api/v1/changesets/"+opened.ID, fx.token, nil)
+	if removed.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d body = %s", removed.Code, redactWorkspace(removed.Body.String(), fx))
+	}
+	if _, statErr := os.Stat(stageDir); !os.IsNotExist(statErr) {
+		t.Fatalf("staging dir remains: %v", statErr)
+	}
+	gone := fx.send(fx.operator, http.MethodGet, "/api/v1/changesets/"+opened.ID+"/diff", fx.token, nil)
+	if gone.Code != http.StatusNotFound {
+		t.Fatalf("deleted diff status = %d", gone.Code)
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, "README.md"), original) {
+		t.Fatalf("README.md changed after delete")
+	}
+	if _, statErr := os.Stat(filepath.Join(fx.root, "notes", "draft.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("draft.txt exists after delete: %v", statErr)
+	}
+}
+
 type workspaceFixture struct {
 	operator http.Handler
 	guest    http.Handler
 	st       *store.Store
 	root     string
+	dataDir  string
 	token    string
 	hash     string
 	ws       store.Workspace
@@ -450,6 +689,8 @@ func newWorkspaceFixture(t *testing.T, scope string) workspaceFixture {
 	logger := slog.New(slog.NewJSONHandler(&log, nil))
 	cfg := config.Default()
 	cfg.Demo = true
+	dataDir := t.TempDir()
+	cfg.Storage.DataDir = dataDir
 	deps := Dependencies{
 		Store:    st,
 		Sessions: session.New([]byte("0123456789abcdef0123456789abcdef")),
@@ -459,12 +700,45 @@ func newWorkspaceFixture(t *testing.T, scope string) workspaceFixture {
 		guest:    NewGuestHandler(cfg, logger, "test", deps),
 		st:       st,
 		root:     root,
+		dataDir:  dataDir,
 		token:    raw,
 		hash:     hash,
 		ws:       ws,
 		cap:      capability,
 		log:      &log,
 	}
+}
+
+func (f workspaceFixture) send(handler http.Handler, method, path, token string, payload any) *httptest.ResponseRecorder {
+	var body *bytes.Reader
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			panic(err)
+		}
+		body = bytes.NewReader(raw)
+	} else {
+		body = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequest(method, path, body)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func readRepoFileHTTP(t *testing.T, dir, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return data
 }
 
 func (f workspaceFixture) get(handler http.Handler, path, token string) *httptest.ResponseRecorder {
