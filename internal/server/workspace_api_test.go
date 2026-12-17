@@ -650,6 +650,68 @@ func TestChangesetProposeStageValidateDiff(t *testing.T) {
 	}
 }
 
+func TestChangesetDoesNotDiscloseHiddenBytes(t *testing.T) {
+	fx := newWorkspaceFixture(t, "propose")
+	secret := []byte("aws AKIAIOSFODNN7EXAMPLE\n")
+	if err := os.WriteFile(filepath.Join(fx.root, "notes", "keys.txt"), secret, 0o644); err != nil {
+		t.Fatalf("write keys.txt: %v", err)
+	}
+	blob := fx.get(fx.operator, "/api/v1/blob?path=notes/keys.txt", fx.token)
+	if blob.Code != http.StatusNotFound {
+		t.Fatalf("blob status = %d", blob.Code)
+	}
+
+	created := fx.send(fx.operator, http.MethodPost, "/api/v1/changesets", fx.token, map[string]any{})
+	if created.Code != http.StatusOK {
+		t.Fatalf("create status = %d body = %s", created.Code, redactWorkspace(created.Body.String(), fx))
+	}
+	var opened struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &opened); err != nil {
+		t.Fatalf("create json: %v", err)
+	}
+	staged := fx.send(fx.operator, http.MethodPut, "/api/v1/changesets/"+opened.ID+"/files", fx.token, map[string]any{
+		"path":        "notes/keys.txt",
+		"operation":   "replace",
+		"base_sha256": strings.Repeat("ab", 32),
+		"content":     "replaced\n",
+	})
+	if staged.Code != http.StatusOK {
+		t.Fatalf("stage status = %d body = %s", staged.Code, redactWorkspace(staged.Body.String(), fx))
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, "notes/keys.txt"), secret) {
+		t.Fatalf("stage wrote keys.txt")
+	}
+
+	validated := fx.send(fx.operator, http.MethodPost, "/api/v1/changesets/"+opened.ID+"/validate", fx.token, map[string]any{})
+	assertHiddenFileResponse(t, fx, validated, secret)
+	diffRec := fx.send(fx.guest, http.MethodGet, "/api/v1/changesets/"+opened.ID+"/diff", fx.token, nil)
+	assertHiddenFileResponse(t, fx, diffRec, secret)
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, "notes/keys.txt"), secret) {
+		t.Fatalf("validate or diff wrote keys.txt")
+	}
+}
+
+func assertHiddenFileResponse(t *testing.T, fx workspaceFixture, rec *httptest.ResponseRecorder, secret []byte) {
+	t.Helper()
+	body := rec.Body.String()
+	sum := hashBytes(t, secret)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d body = %s", rec.Code, redactWorkspace(body, fx))
+	}
+	if strings.Contains(body, "AKIA") || strings.Contains(body, "current_sha256") || strings.Contains(body, sum) || strings.Contains(body, string(secret)) || strings.Contains(body, fx.root) || strings.Contains(body, fx.token) {
+		t.Fatalf("response discloses the hidden file, its hash, the root, or the token")
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	if len(payload) != 1 || payload["error"] != "not found" {
+		t.Fatalf("payload = %+v", payload)
+	}
+}
+
 type workspaceFixture struct {
 	operator http.Handler
 	guest    http.Handler

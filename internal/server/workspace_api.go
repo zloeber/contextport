@@ -445,7 +445,7 @@ func decodeJSON(r *http.Request, dest any) error {
 }
 
 func writeChangesetErr(w http.ResponseWriter, err error) {
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, changeset.ErrHidden) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": workspaceNotFound})
 		return
 	}

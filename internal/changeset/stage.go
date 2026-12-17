@@ -35,6 +35,10 @@ const (
 // ErrInvalid is a malformed change-set request.
 var ErrInvalid = errors.New("invalid changeset request")
 
+// ErrHidden means the existing file is not readable. Callers must not return
+// its bytes or its hash. The HTTP layer answers 404 with a fixed error string.
+var ErrHidden = errors.New("not found")
+
 // Stager stores change-set bytes under DataDir and metadata in Store.
 type Stager struct {
 	Store   *store.Store
@@ -215,7 +219,7 @@ func (s *Stager) Diff(ctx context.Context, ws store.Workspace, id string) (strin
 		}
 		var original []byte
 		if file.Operation == "replace" {
-			original, err = currentBytes(root, rel, loadLimit(ws.MaxFileBytes))
+			original, _, err = visibleOriginal(root, ws, rel)
 			if err != nil {
 				return "", err
 			}
@@ -332,7 +336,7 @@ func (s *Stager) inspect(ws store.Workspace, file File, checkHash bool) (inspect
 	if highSeverity(rel, file.Content) {
 		return inspected{}, &Rejection{Code: "secretscan", Path: rel}
 	}
-	exists, sum, err := currentState(root, rel)
+	exists, _, err := currentState(root, rel)
 	if err != nil {
 		var rej *Rejection
 		if errors.As(err, &rej) {
@@ -349,8 +353,14 @@ func (s *Stager) inspect(ws store.Workspace, file File, checkHash bool) (inspect
 	if file.Operation == "replace" && !exists {
 		return inspected{}, &Rejection{Code: "missing", Path: rel}
 	}
-	if checkHash && file.Operation == "replace" && sum != base {
-		return inspected{}, &Conflict{Path: rel, CurrentSHA256: sum}
+	if checkHash && file.Operation == "replace" {
+		_, sum, err := visibleOriginal(root, ws, rel)
+		if err != nil {
+			return inspected{}, err
+		}
+		if sum != base {
+			return inspected{}, &Conflict{Path: rel, CurrentSHA256: sum}
+		}
 	}
 	return inspected{rel: rel, base: base}, nil
 }
@@ -496,25 +506,52 @@ func currentState(root *policy.Root, rel string) (bool, string, error) {
 	return true, sum, nil
 }
 
-func currentBytes(root *policy.Root, rel string, max int64) ([]byte, error) {
+// visibleOriginal returns the existing file only when Clean, Decide, UTF-8,
+// and a high-severity content scan would let the reader show it.
+// A rejected file returns ErrHidden and no hash.
+func visibleOriginal(root *policy.Root, ws store.Workspace, rel string) ([]byte, string, error) {
+	cleaned, err := policy.Clean(rel)
+	if err != nil || unsafePath(cleaned) || cleaned != rel {
+		return nil, "", ErrHidden
+	}
 	abs, err := root.Resolve(rel, false)
 	if err != nil {
 		if missingInside(root, rel) {
-			return nil, &Rejection{Code: "missing", Path: rel}
+			return nil, "", &Rejection{Code: "missing", Path: rel}
 		}
-		return nil, &Rejection{Code: "symlink", Path: rel}
+		return nil, "", &Rejection{Code: "symlink", Path: rel}
 	}
 	info, err := os.Lstat(abs)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, &Rejection{Code: "missing", Path: rel}
+		return nil, "", &Rejection{Code: "missing", Path: rel}
 	}
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, &Rejection{Code: "symlink", Path: rel}
+		return nil, "", &Rejection{Code: "symlink", Path: rel}
 	}
-	if info.Size() > max {
-		return nil, &Rejection{Code: "size", Path: rel}
+	ignored, err := gitIgnored(root, rel, ws.HonorGitignore, ws.MaxFileBytes)
+	if err != nil {
+		return nil, "", errors.New("workspace unavailable")
 	}
-	return readNoFollow(abs, max)
+	operator, err := filter.NewPolicy(ws.Allow, ws.Deny)
+	if err != nil {
+		return nil, "", errors.New("workspace unavailable")
+	}
+	if err := policy.Decide(policy.Input{
+		Rel:        rel,
+		Size:       info.Size(),
+		Gitignored: ignored,
+	}, policy.Options{
+		HonorGitignore: ws.HonorGitignore,
+		MaxFileBytes:   ws.MaxFileBytes,
+		Operator:       operator,
+	}); err != nil {
+		return nil, "", ErrHidden
+	}
+	data, err := readNoFollow(abs, loadLimit(ws.MaxFileBytes))
+	if err != nil || rejectedText(data) || highSeverity(rel, data) {
+		return nil, "", ErrHidden
+	}
+	return data, sha256Hex(data), nil
 }
 
 func missingInside(root *policy.Root, rel string) bool {
