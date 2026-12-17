@@ -65,6 +65,7 @@ func (h *handler) operatorHandler() http.Handler {
 		mux.HandleFunc("POST /tunnel/stop", h.tunnelStop)
 	}
 	registerGuest(mux, h)
+	registerWorkspaceAPI(mux, h)
 	return wrap(h.cfg, h.logger, mux)
 }
 
@@ -74,6 +75,7 @@ func NewGuestHandler(cfg config.Config, logger *slog.Logger, version string, dep
 	mux := http.NewServeMux()
 	registerStatic(mux)
 	registerGuest(mux, h)
+	registerWorkspaceAPI(mux, h)
 	return wrap(cfg, logger, mux)
 }
 
