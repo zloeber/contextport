@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -12,8 +13,70 @@ import (
 	"time"
 
 	"github.com/zloeber/contextport/internal/config"
+	"github.com/zloeber/contextport/internal/store"
 	"github.com/zloeber/contextport/internal/tunnel"
 )
+
+func TestRegisterWorkspaceReusesRootAndDropsMissingDemo(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "contextport.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	first, err := registerWorkspace(ctx, st, "notes", dir, true, 1048576, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := registerWorkspace(ctx, st, "notes-again", dir, false, 32, "docs/**", ".env", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID != first.ID {
+		t.Fatalf("second registration id = %s, want %s", second.ID, first.ID)
+	}
+	rows, err := st.ListWorkspaces(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("workspaces after reuse = %d", len(rows))
+	}
+
+	keptDir := t.TempDir()
+	kept, err := st.CreateWorkspace(ctx, "kept", keptDir, true, 1048576, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingRoot := filepath.Join(t.TempDir(), "removed")
+	missing, err := st.CreateWorkspace(ctx, "missing", missingRoot, true, 1048576, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	demoDir := t.TempDir()
+	if _, err := registerWorkspace(ctx, st, "contextport/handbook", demoDir, true, 1048576, "", "", true); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := st.GetWorkspace(ctx, missing.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing workspace error = %v", err)
+	}
+	if _, err := st.GetWorkspace(ctx, kept.ID); err != nil {
+		t.Fatalf("kept workspace: %v", err)
+	}
+	if _, err := st.GetWorkspace(ctx, first.ID); err != nil {
+		t.Fatalf("reused workspace: %v", err)
+	}
+	rows, err = st.ListWorkspaces(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("workspaces after demo registration = %d", len(rows))
+	}
+}
 
 func TestGuestBindFailureStaysUp(t *testing.T) {
 	held, err := net.Listen("tcp", "127.0.0.1:0")

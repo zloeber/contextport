@@ -209,6 +209,18 @@ func (s *Store) GetWorkspace(ctx context.Context, id string) (Workspace, error) 
 	return ws, err
 }
 
+// FindWorkspaceByRoot returns the earliest workspace stored for rootPath.
+func (s *Store) FindWorkspaceByRoot(ctx context.Context, rootPath string) (Workspace, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, name, root_path, honor_gitignore, max_file_bytes, allow_patterns, deny_patterns, created_at
+		FROM workspaces WHERE root_path = ? ORDER BY created_at ASC LIMIT 1`, rootPath)
+	ws, err := scanWorkspace(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Workspace{}, ErrNotFound
+	}
+	return ws, err
+}
+
 func (s *Store) DeleteWorkspace(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM workspaces WHERE id = ?`, id)
 	if err != nil {

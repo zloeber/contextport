@@ -45,7 +45,7 @@ func New(cfg config.Config, logger *slog.Logger, version string) (*App, error) {
 			_ = st.Close()
 			return nil, err
 		}
-		if _, err := st.CreateWorkspace(context.Background(), demo.Name, dir, cfg.HonorGitignore, cfg.MaxFileBytes, "", filter.DefaultDeny); err != nil {
+		if _, err := registerWorkspace(context.Background(), st, demo.Name, dir, cfg.HonorGitignore, cfg.MaxFileBytes, "", filter.DefaultDeny, true); err != nil {
 			_ = os.RemoveAll(dir)
 			_ = st.Close()
 			return nil, err
@@ -54,7 +54,7 @@ func New(cfg config.Config, logger *slog.Logger, version string) (*App, error) {
 		logger.Info("demo workspace enabled", "name", demo.Name)
 	} else if cfg.Workspace != "" {
 		name := filepath.Base(cfg.Workspace)
-		if _, err := st.CreateWorkspace(context.Background(), name, cfg.Workspace, cfg.HonorGitignore, cfg.MaxFileBytes, "", filter.DefaultDeny); err != nil {
+		if _, err := registerWorkspace(context.Background(), st, name, cfg.Workspace, cfg.HonorGitignore, cfg.MaxFileBytes, "", filter.DefaultDeny, false); err != nil {
 			_ = st.Close()
 			return nil, err
 		}
@@ -108,6 +108,41 @@ func New(cfg config.Config, logger *slog.Logger, version string) (*App, error) {
 		}
 	}
 	return app, nil
+}
+
+// registerWorkspace returns the workspace for root. An existing row with the same
+// root_path is reused. When dropMissing is set, rows whose directory is gone are
+// deleted first. A row whose directory still exists is kept.
+func registerWorkspace(ctx context.Context, st *store.Store, name, root string, honorGitignore bool, maxFileBytes int64, allow, deny string, dropMissing bool) (store.Workspace, error) {
+	if dropMissing {
+		if err := dropMissingWorkspaceRoots(ctx, st); err != nil {
+			return store.Workspace{}, err
+		}
+	}
+	existing, err := st.FindWorkspaceByRoot(ctx, root)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return store.Workspace{}, err
+	}
+	return st.CreateWorkspace(ctx, name, root, honorGitignore, maxFileBytes, allow, deny)
+}
+
+func dropMissingWorkspaceRoots(ctx context.Context, st *store.Store) error {
+	rows, err := st.ListWorkspaces(ctx)
+	if err != nil {
+		return err
+	}
+	for _, ws := range rows {
+		if _, err := os.Stat(ws.RootPath); err == nil || !os.IsNotExist(err) {
+			continue
+		}
+		if err := st.DeleteWorkspace(ctx, ws.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 func guestOrigin(addr string) string {
