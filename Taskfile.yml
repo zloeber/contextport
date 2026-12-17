@@ -17,7 +17,7 @@ tasks:
       - go run ./cmd/contextport
 
   dev:demo:
-    desc: Run with the built-in handbook and no GitHub token
+    desc: Run with the built-in handbook workspace
     cmds:
       - CONTEXTPORT_DEMO=1 go run ./cmd/contextport
 
@@ -51,6 +51,11 @@ tasks:
     desc: Run integration tests
     cmds:
       - go test -race ./tests/integration/...
+
+  test:fuzz:
+    desc: Fuzz path cleaning for 20 seconds
+    cmds:
+      - go test ./internal/policy/ -fuzz=FuzzClean -fuzztime=20s
 
   lint:
     desc: Run golangci-lint

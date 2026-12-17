@@ -1,6 +1,6 @@
 # ADR 0004: Publication Slice
 
-- Status: Accepted
+- Status: Accepted. The GitHub-as-source requirements are superseded by ADR 0007. SQLite, hashed capabilities, the operator token rule, demo mode, and release distribution stay.
 - Date: 2026-12-13
 
 ## Context
@@ -16,6 +16,8 @@ Phase 0 could start and report health, and it could not publish anything. The ne
 - `CONTEXTPORT_OPERATOR_TOKEN` is required when the listen address is not loopback. Loopback without a token stays open for local use.
 - `CONTEXTPORT_DEMO=1` serves the built-in `contextport/handbook` repository.
 - Release builds are cross-compiled for linux/darwin and amd64/arm64. Merges to `main` publish a multi-arch image to GHCR and cut a semantic-release tag from conventional commits.
+
+ADR 0007 supersedes the GitHub client and the pin to a GitHub repository. Those requirements are not in force. The content source is a local Git working tree.
 
 ## Consequences
 

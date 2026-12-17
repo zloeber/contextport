@@ -1,6 +1,6 @@
 ---
 title: Conventions
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # Conventions
@@ -10,15 +10,19 @@ updated: 2026-12-13
 | Path | Role |
 |------|------|
 | `cmd/contextport` | `main` only: load config, logger, signals |
-| `internal/config` | defaults, env, `Validate` |
-| `internal/app` | server lifecycle |
-| `internal/server` | mux, middleware, handlers |
+| `internal/config` | defaults, env, `Validate`. No GitHub token |
+| `internal/app` | server lifecycle, workspace registration, both listeners |
+| `internal/server` | operator mux, guest mux, bearer `/api/v1` |
+| `internal/policy` | path clean, mandatory deny, gitignore |
+| `internal/workspace` | local Git working tree reads and `rev-parse` / `status` |
+| `internal/changeset` | stage, validate, diff, apply |
+| `internal/filter`, `internal/secretscan`, `internal/session`, `internal/tunnel` | adapted gh-relay behavior. No `internal/github` |
 | `web` | `//go:embed` templates and static files |
 | `tests/integration` | HTTP tests through `httptest.NewServer` |
-| `migrations` | SQL files. None are applied yet |
+| `internal/store` | SQLite. Embedded SQL runs when the database opens |
 | `docs/decisions` | ADRs. Pattern decisions summarize them; they do not replace them |
 
-Packages stay small. Do not add a new `internal/` package until a type needs a boundary the existing four do not provide. gh-relay copies should land in a matching `internal/` package (`filter`, `github`, `secretscan`, `session`, `tunnel`) instead of being folded into `server`.
+Packages stay small. gh-relay copies land in a matching `internal/` package (`filter`, `secretscan`, `session`, `tunnel`) instead of being folded into `server`. Content reads go through `internal/workspace`, not a GitHub client.
 
 ## Naming
 
@@ -51,6 +55,7 @@ Packages stay small. Do not add a new `internal/` package until a type needs a b
 - Race detector is on for `task test` and CI. Pre-commit omits `-race`.
 - `task test:unit` is `go test -race ./cmd/... ./internal/... ./web/...`.
 - `task test:integration` is `go test -race ./tests/integration/...`.
+- `task test:fuzz` is `go test ./internal/policy/ -fuzz=FuzzClean -fuzztime=20s`. `task check` does not run it. `go test` still runs the `FuzzClean` seed corpus.
 
 ## Formatting
 

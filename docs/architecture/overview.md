@@ -1,25 +1,26 @@
 # Architecture Overview
 
-ContextPort starts as a modular monolith built as one Go binary with SQLite + filesystem storage.
+ContextPort is one Go binary with SQLite and a local Git working tree. GitHub is not a content source. ADR 0007 records that cut. ADR 0006, the optional tunnel, stays.
 
 ## Current implemented slice
 
 - `cmd/contextport`: process entrypoint.
-- `internal/config`: validated runtime configuration.
-- `internal/app`: lifecycle, SQLite open, graceful shutdown.
-- `internal/store`: repositories, hashed capabilities, access events.
-- `internal/github`: GitHub read client and the built-in demo handbook.
+- `internal/config`: validated runtime configuration. No GitHub token.
+- `internal/app`: lifecycle, SQLite open, workspace registration, both listeners, graceful shutdown.
+- `internal/store`: workspaces, hashed capabilities, change sets, audit events.
+- `internal/policy`, `internal/workspace`, `internal/changeset`: path policy, local reads, and full-file apply.
 - `internal/filter` and `internal/secretscan`: adapted from gh-relay.
-- `internal/publish`: scan-then-publish and guest file reads.
-- `internal/server`: operator dashboard, guest API, health endpoints, guest-only tunnel listener.
+- `internal/server`: operator dashboard, guest HTML, bearer `/api/v1`, health endpoints, guest listener.
 - `internal/tunnel`: optional `cloudflared` quick and named tunnels.
 - `web/`: operator dashboard and guest file browser.
 
+The HTML browser uses `/s/{token}/api/tree` and `/api/blob` for a `read` capability. Agents use `Authorization: Bearer` on `/api/v1`. `propose` applies only after loopback approval. `apply` can apply a validated change set without that approval. The remote agent never receives Git credentials or a Git write command.
+
 ## Target layering
 
-- Dashboard and management API (`/api/v1/...`) for operators.
-- Publication gateway endpoints (`/s/{capability}/...`) for external consumers.
-- Core services (policy, repository, snapshot, capability, analysis).
-- Adapters (GitHub, git, SQLite, filesystem, optional tunnel).
+- Dashboard and approval on the loopback listener.
+- Guest browser (`/s/{capability}/...`) and bearer `/api/v1` on the guest listener.
+- Policy, workspace, change set, and capability services.
+- Adapters for local git, SQLite, the filesystem, and the optional tunnel.
 
-GitHub reads, path filtering, secret scanning, and the Cloudflare quick tunnel are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See ADR 0003 and ADR 0006. Snapshots and analysis are still ahead.
+Path filtering, secret scanning, and the Cloudflare quick tunnel are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See ADR 0003 and ADR 0006. Snapshots and analysis are still ahead.

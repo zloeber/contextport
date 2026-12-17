@@ -1,6 +1,6 @@
 # ADR 0003: Reuse gh-relay When a Feature Needs It
 
-- Status: Accepted
+- Status: Accepted. The GitHub-as-source requirements are superseded by ADR 0007. Path policy, secret scanning, sessions, and tunnels stay.
 - Date: 2026-12-13
 - Supersedes: the independence decision in ADR 0002
 
@@ -29,6 +29,6 @@ Phase 0 does not need this yet. Health endpoints and the dashboard shell stay lo
 
 ## Consequences
 
-- GitHub reads, path policy, secret scanning, guest browsing, sessions, and optional tunnels should start from gh-relay instead of a new design.
+- Path policy, secret scanning, guest browsing, sessions, and optional tunnels should start from gh-relay instead of a new design. GitHub reads are superseded by ADR 0007.
 - Copied code must be adapted to `log/slog`, `CONTEXTPORT_*` configuration, and this repo's package layout.
 - Ephemeral tunnel-and-exit behavior stays optional. Durable publications are a ContextPort concern gh-relay does not solve.

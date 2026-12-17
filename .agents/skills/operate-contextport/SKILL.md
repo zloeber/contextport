@@ -9,7 +9,7 @@ description: >-
 
 # Install and run ContextPort
 
-The user wanted select context from a local Git working tree brought into chats with online AI providers. ContextPort is the local gateway that mints that capability. The files stay on this machine.
+The user wanted select context from a local Git working tree brought into chats with online AI providers. ContextPort is the local gateway that mints that capability. The files stay on this machine. GitHub is not a content source.
 
 ## Install
 
@@ -17,13 +17,35 @@ The user wanted select context from a local Git working tree brought into chats 
 curl -fsSL https://raw.githubusercontent.com/zloeber/contextport/main/install.sh | sh
 ```
 
-That downloads `contextport-{linux|darwin}-{amd64|arm64}` from the latest GitHub release, checks `SHA256SUMS`, and installs `contextport` to `/usr/local/bin` or `~/.local/bin`. Override the directory with `CONTEXTPORT_INSTALL_DIR`.
+That downloads `contextport-{linux|darwin}-{amd64|arm64}` from the latest GitHub release, checks `SHA256SUMS`, and installs `contextport` to `/usr/local/bin` or `~/.local/bin`. Override the directory with `CONTEXTPORT_INSTALL_DIR`. GitHub Actions, release binaries, and GitHub Pages distribute the binary. They do not supply repository content.
 
 ## Run
 
-1. Point ContextPort at a local Git directory with `CONTEXTPORT_WORKSPACE=/absolute/path/to/repo`. Do not set a GitHub token. The process reads that working tree. It does not call GitHub.
+1. Point ContextPort at a local Git directory with `CONTEXTPORT_WORKSPACE=/absolute/path/to/repo`. There is no GitHub token setting. The process reads that working tree. It does not call GitHub.
 2. `contextport` listens on `127.0.0.1:8080` by default. An online AI cannot open loopback. To hand a capability to ChatGPT or Claude, bind a reachable address and set `CONTEXTPORT_OPERATOR_TOKEN`.
-3. Open `/`, confirm the directory is registered, then create a link for 1h, 8h, 24h, or 7 days. Copy the capability when it is shown. It is not shown again. Revoke it from the dashboard when the chat is done.
+3. Open `/`, confirm the directory is registered, then mint a capability. The default scope is `read`. `read` and `propose` last 1 hour, 8 hours, 24 hours, or 7 days. `apply` defaults to 1 hour and maxes at 24 hours. Copy the capability when it is shown. It is not shown again. Revoke it from the dashboard when the chat is done.
 4. `CONTEXTPORT_DEMO=1 contextport` creates a temporary Git working tree with the built-in handbook, commits those files, and registers that directory. Use that only to learn the guest API.
 
-Give the guest an `Authorization: Bearer` token for `/api/v1`. `GET /api/v1/tree` and `GET /api/v1/blob?path=` are the read calls. `/s/{capability}/` is a reading guide for a person, and `/browse` is the file browser. Those pages work only for a `read` capability. The chat that should read the files uses the `use-contextport` skill.
+```mermaid
+sequenceDiagram
+    participant Operator
+    participant ContextPort
+    participant Workspace as Local Git working tree
+    participant Agent as Remote agent
+
+    Operator->>ContextPort: Point at a local Git working tree
+    ContextPort->>Workspace: Read the working tree
+    ContextPort->>ContextPort: Filter paths and scan
+    Operator->>ContextPort: Mint a bearer capability
+    ContextPort-->>Operator: Show the raw secret once
+    Agent->>ContextPort: Authorization Bearer on /api/v1
+    ContextPort->>Workspace: Read permitted files
+    ContextPort-->>Agent: Filtered files only
+    Note over ContextPort,Agent: Expiry or revoke makes the same capability fail
+```
+
+Give the remote agent an `Authorization: Bearer` token for `/api/v1`. That API is how the agent reads, opens a change set, validates, diffs, and applies. The HTML browser still uses `/s/{token}/api/tree` and `/api/blob`, and only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is gone.
+
+`propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. The request body limit is 4 MiB (`CONTEXTPORT_MAX_REQUEST_BYTES` / `MaxRequestBytes`). The remote agent never receives Git credentials or a Git write command.
+
+The chat that should read the files uses the `use-contextport` skill.

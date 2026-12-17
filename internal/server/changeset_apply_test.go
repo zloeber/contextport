@@ -220,6 +220,62 @@ func TestChangesetApplyReadAndForeignCapabilities(t *testing.T) {
 	}
 }
 
+func TestWorkspaceACannotReadOrApplyWorkspaceB(t *testing.T) {
+	b := newWorkspaceFixture(t, "apply")
+	marker := []byte("only-in-workspace-b\n")
+	writeWorkspaceFile(t, filepath.Join(b.root, "notes", "marker.txt"), string(marker))
+	id := openValidatedReplace(t, b, "from-workspace-b\n")
+	readmeB := readRepoFileHTTP(t, b.root, "README.md")
+
+	aRoot := initWorkspaceRepo(t)
+	aWS, err := b.st.CreateWorkspace(t.Context(), "workspace-a", aRoot, true, 1048576, "", "")
+	if err != nil {
+		t.Fatalf("create workspace A: %v", err)
+	}
+	aRaw, aHash, aPrefix, err := capability.NewToken()
+	if err != nil {
+		t.Fatalf("mint workspace A token: %v", err)
+	}
+	now := time.Now().UTC()
+	if _, err := b.st.CreateCapability(t.Context(), aWS.ID, aHash, aPrefix, "apply", now.Add(time.Hour), now); err != nil {
+		t.Fatalf("create workspace A capability: %v", err)
+	}
+	readmeA := readRepoFileHTTP(t, aRoot, "README.md")
+
+	diff := b.send(b.guest, http.MethodGet, "/api/v1/changesets/"+id+"/diff", aRaw, nil)
+	if diff.Code != http.StatusNotFound {
+		t.Fatalf("workspace A diff status = %d", diff.Code)
+	}
+	if strings.Contains(diff.Body.String(), "from-workspace-b") || strings.Contains(diff.Body.String(), b.root) || strings.Contains(diff.Body.String(), aRoot) || strings.Contains(diff.Body.String(), aRaw) || strings.Contains(diff.Body.String(), b.token) {
+		t.Fatalf("workspace A diff leaks a workspace, a token, or workspace B's change set")
+	}
+
+	applied := b.send(b.guest, http.MethodPost, "/api/v1/changesets/"+id+"/apply", aRaw, map[string]any{})
+	if applied.Code != http.StatusNotFound {
+		t.Fatalf("workspace A apply status = %d", applied.Code)
+	}
+	if strings.Contains(applied.Body.String(), "from-workspace-b") || strings.Contains(applied.Body.String(), b.root) || strings.Contains(applied.Body.String(), aRoot) || strings.Contains(applied.Body.String(), aRaw) {
+		t.Fatalf("workspace A apply leaks a workspace, a token, or workspace B's change set")
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, b.root, "README.md"), readmeB) {
+		t.Fatalf("workspace A apply wrote workspace B's README.md")
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, b.root, "notes/marker.txt"), marker) {
+		t.Fatalf("workspace A apply wrote workspace B's marker")
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, aRoot, "README.md"), readmeA) {
+		t.Fatalf("workspace A apply wrote workspace A's README.md")
+	}
+
+	blob := b.send(b.guest, http.MethodGet, "/api/v1/blob?path=notes/marker.txt", aRaw, nil)
+	if blob.Code != http.StatusNotFound {
+		t.Fatalf("workspace A blob status = %d", blob.Code)
+	}
+	if strings.Contains(blob.Body.String(), "only-in-workspace-b") || strings.Contains(blob.Body.String(), b.root) || strings.Contains(blob.Body.String(), aRoot) || strings.Contains(blob.Body.String(), aRaw) {
+		t.Fatalf("workspace A blob returned workspace B's file")
+	}
+}
+
 func openValidatedReplace(t *testing.T, fx workspaceFixture, content string) string {
 	t.Helper()
 	created := fx.send(fx.operator, http.MethodPost, "/api/v1/changesets", fx.token, map[string]any{})

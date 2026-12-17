@@ -42,7 +42,7 @@ func TestGuestListenerIsGuestOnly(t *testing.T) {
 	if staticRec.Code != http.StatusOK {
 		t.Fatalf("static status = %d", staticRec.Code)
 	}
-	for _, path := range []string{"/", "/healthz"} {
+	for _, path := range []string{"/", "/login", "/healthz", "/readyz", "/repos", "/workspaces"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -50,7 +50,7 @@ func TestGuestListenerIsGuestOnly(t *testing.T) {
 			t.Fatalf("GET %s status = %d", path, rec.Code)
 		}
 	}
-	for _, path := range []string{"/repos", "/workspaces"} {
+	for _, path := range []string{"/login", "/repos", "/workspaces", "/changesets/cs/approve"} {
 		postReq := httptest.NewRequest(http.MethodPost, path, nil)
 		postRec := httptest.NewRecorder()
 		handler.ServeHTTP(postRec, postReq)
