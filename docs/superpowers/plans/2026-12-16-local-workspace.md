@@ -244,7 +244,7 @@ Load `.gitignore` files that are themselves not mandatory-denied, from the root 
 
 - [ ] **Step 3: Apply migrations from `migrations/*.sql` in order inside a transaction, recorded in `schema_migrations`**
 
-Existing `repositories` and `publications` are dropped by `0002_workspace.sql`. New empty databases must end on the workspace schema. Keep the process able to boot. Update store tests that still insert owner/name/branch so this task's package tests pass. Do not switch the HTTP server in this task.
+`0002_workspace.sql` adds the workspace tables and does not drop `repositories` or `publications`. The server still uses those tables until Task 8, which drops them. New databases must contain both the current tables and the workspace tables. A second open must not insert version 2 again. Do not switch the HTTP server in this task. `go test ./internal/store/ ./internal/server/` must pass.
 
 - [ ] **Step 4: `go test ./internal/store/` passes**
 
@@ -309,7 +309,7 @@ Existing `repositories` and `publications` are dropped by `0002_workspace.sql`. 
 - Modify: `internal/app/app.go`, `internal/server/*.go`, `web` templates, README, `.agents/skills/use-contextport/SKILL.md`, `.agents/skills/operate-contextport/SKILL.md`
 - Demo: `CONTEXTPORT_DEMO=1` creates a temp Git repo containing the current handbook markdown and sets it as the workspace
 
-- [ ] **Step 1: Delete the GitHub client and the publish service. Move token hashing next to capability creation in the store or a small `internal/capability` helper with the same 32-byte raw URL encoding and SHA-256.**
+- [ ] **Step 1: Delete the GitHub client and the publish service. Move token hashing next to capability creation in the store or a small `internal/capability` helper with the same 32-byte raw URL encoding and SHA-256. Drop `repositories` and `publications` in a new migration once nothing reads them.**
 
 - [ ] **Step 2: Point guest reads at the workspace reader. Remove `/api/commits`. Keep `/s/{token}/` and `/browse` for `read` capabilities only. A `propose` or `apply` token on `/s/` is 404.**
 
