@@ -54,9 +54,18 @@ func ParseGitignore(base, text string) []Rule {
 }
 
 // Ignored reports whether rel is ignored. The last matching rule wins.
+// A pattern with no trailing slash matches a file or directory of that name,
+// and a matched directory excludes everything under it. A later negation cannot
+// re-include a file whose parent directory is excluded.
 // rel is relative to the workspace root. isDir is true when rel is a directory.
 func Ignored(rules []Rule, rel string, isDir bool) bool {
 	rel = strings.Trim(rel, "/")
+	if rel == "" {
+		return false
+	}
+	if parent := path.Dir(rel); parent != "." && parent != "/" && Ignored(rules, parent, true) {
+		return true
+	}
 	ignored := false
 	for _, rule := range rules {
 		target, ok := pathFromBase(rule.Base, rel)

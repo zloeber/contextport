@@ -211,3 +211,63 @@ func TestIgnoredAcrossGitignoreFiles(t *testing.T) {
 		t.Fatalf("expected other/keep.log to stay ignored")
 	}
 }
+
+func TestGitignorePatternWithoutSlashIgnoresDirectoryChildren(t *testing.T) {
+	rules := ParseGitignore("", "node_modules\n")
+	if !Ignored(rules, "node_modules", false) {
+		t.Fatalf("expected file node_modules to be ignored")
+	}
+	if !Ignored(rules, "node_modules", true) {
+		t.Fatalf("expected directory node_modules to be ignored")
+	}
+	if !Ignored(rules, "node_modules/x/index.js", false) {
+		t.Fatalf("expected node_modules/x/index.js to be ignored")
+	}
+}
+
+func TestGitignoreTrailingSlashMatchesDirectoriesOnly(t *testing.T) {
+	rules := ParseGitignore("", "node_modules/\n")
+	if Ignored(rules, "node_modules", false) {
+		t.Fatalf("expected file node_modules not to be ignored by a trailing slash")
+	}
+	if !Ignored(rules, "node_modules", true) {
+		t.Fatalf("expected directory node_modules to be ignored")
+	}
+	if !Ignored(rules, "node_modules/x/index.js", false) {
+		t.Fatalf("expected node_modules/x/index.js to be ignored")
+	}
+}
+
+func TestGitignoreNegationCannotReincludeExcludedParent(t *testing.T) {
+	contents := ParseGitignore("", "node_modules/*\n!node_modules/keep.js\n")
+	if Ignored(contents, "node_modules/keep.js", false) {
+		t.Fatalf("expected node_modules/keep.js to be re-included when only contents are excluded")
+	}
+	if !Ignored(contents, "node_modules/drop.js", false) {
+		t.Fatalf("expected node_modules/drop.js to stay ignored")
+	}
+
+	directory := ParseGitignore("", "node_modules\n!node_modules/keep.js\n")
+	if !Ignored(directory, "node_modules/keep.js", false) {
+		t.Fatalf("expected node_modules/keep.js to stay ignored when the parent directory is excluded")
+	}
+	if !Ignored(directory, "node_modules", true) {
+		t.Fatalf("expected directory node_modules to stay ignored")
+	}
+}
+
+func TestGitignoreUnanchoredPatternIgnoresNestedChildren(t *testing.T) {
+	rules := ParseGitignore("", "foo\n")
+	if !Ignored(rules, "foo", false) {
+		t.Fatalf("expected file foo to be ignored")
+	}
+	if !Ignored(rules, "foo", true) {
+		t.Fatalf("expected directory foo to be ignored")
+	}
+	if !Ignored(rules, "dir/foo", false) {
+		t.Fatalf("expected file dir/foo to be ignored")
+	}
+	if !Ignored(rules, "dir/foo/bar.go", false) {
+		t.Fatalf("expected dir/foo/bar.go to be ignored")
+	}
+}
