@@ -28,6 +28,10 @@ const (
 // ErrNotFound means the path cannot be read.
 var ErrNotFound = errors.New("not found")
 
+var errWorkspaceRoot = errors.New("workspace root is not usable")
+
+var errWorkspaceRead = errors.New("workspace read failed")
+
 // Entry is one visible tree record.
 // Type is "file" or "dir". SHA256 is empty for directories and binary files.
 type Entry struct {
@@ -63,7 +67,7 @@ type Reader struct {
 func New(root string, opt policy.Options) (*Reader, error) {
 	opened, err := policy.Open(root)
 	if err != nil {
-		return nil, err
+		return nil, errWorkspaceRoot
 	}
 	scanOpt := secretscan.Options{ScanContent: true}
 	if opt.MaxFileBytes > 0 && opt.MaxFileBytes <= int64(math.MaxInt) {
@@ -595,11 +599,27 @@ func (r *Reader) scrub(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNotFound) {
 		return err
 	}
+	if policyDenied(err) {
+		return ErrNotFound
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return errWorkspaceRead
+	}
 	root := r.root.Path()
 	if root != "" && strings.Contains(err.Error(), root) {
-		return errors.New("workspace read failed")
+		return errWorkspaceRead
 	}
 	return err
+}
+
+func policyDenied(err error) bool {
+	return errors.Is(err, policy.ErrPath) ||
+		errors.Is(err, policy.ErrMandatory) ||
+		errors.Is(err, policy.ErrGitignore) ||
+		errors.Is(err, policy.ErrOperator) ||
+		errors.Is(err, policy.ErrBinary) ||
+		errors.Is(err, policy.ErrOversize)
 }
 
 func readNames(dir string) ([]os.DirEntry, error) {

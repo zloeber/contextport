@@ -709,6 +709,31 @@ func TestStatusClearsDirtyWhenOnlyDeniedPathsChange(t *testing.T) {
 	}
 }
 
+func TestReaderNewMissingDirectoryOmitsRoot(t *testing.T) {
+	parent := t.TempDir()
+	missing := filepath.Join(parent, "missing")
+
+	reader, err := New(missing, policy.Options{HonorGitignore: true, MaxFileBytes: 1048576})
+	if err == nil {
+		t.Fatalf("New(missing) = %+v, want error", reader)
+	}
+	text := err.Error()
+	if text != "workspace root is not usable" {
+		t.Fatalf("New error = %q, want %q", text, "workspace root is not usable")
+	}
+	if strings.Contains(text, parent) {
+		t.Fatalf("New error %q contains %q", text, parent)
+	}
+	resolved, rerr := filepath.EvalSymlinks(parent)
+	if rerr == nil && resolved != parent && strings.Contains(text, resolved) {
+		t.Fatalf("New error %q contains %q", text, resolved)
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		t.Fatalf("New error %q wraps a path error", text)
+	}
+}
+
 func TestStatusRejectsBareRepository(t *testing.T) {
 	requireGit(t)
 	dir := t.TempDir()
