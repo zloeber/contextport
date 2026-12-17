@@ -7,7 +7,7 @@ import (
 
 // maxGitignorePatternLen is the longest pattern this process will evaluate.
 // A longer pattern is not applied, so it neither hides nor unhides a path.
-const maxGitignorePatternLen = 128
+const maxGitignorePatternLen = 4096
 
 // Rule is one parsed gitignore line.
 type Rule struct {

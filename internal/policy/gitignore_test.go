@@ -260,6 +260,20 @@ func TestGitignoreNegationCannotReincludeExcludedParent(t *testing.T) {
 	}
 }
 
+func TestLongGitignoreRuleStillHidesNamedPath(t *testing.T) {
+	name := strings.Repeat("a", 200) + ".log"
+	if len(name) <= 128 || len(name) >= 4096 {
+		t.Fatalf("pattern length = %d", len(name))
+	}
+	rules := ParseGitignore("", name+"\n")
+	if !Ignored(rules, name, false) {
+		t.Fatalf("expected the long named path to be ignored")
+	}
+	if Ignored(rules, "README.md", false) {
+		t.Fatalf("expected README.md to stay visible")
+	}
+}
+
 func TestNestedStarPatternDoesNotExplode(t *testing.T) {
 	rules := ParseGitignore("", "*a*a*a*a*b\n")
 	target := strings.Repeat("a", 32) + "b"
