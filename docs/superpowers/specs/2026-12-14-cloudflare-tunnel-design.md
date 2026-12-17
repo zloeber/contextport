@@ -41,6 +41,7 @@ For `quick` or `named`, the process also binds a guest listener. The default add
 - `GET /static/`
 - `GET /s/{token}`
 - `GET /s/{token}/`
+- `GET /s/{token}/browse`
 - `GET /s/{token}/api/tree`
 - `GET /s/{token}/api/blob`
 - `GET /s/{token}/api/commits`

@@ -341,11 +341,15 @@ func (h *handler) githubStatus(ctx context.Context) (string, bool) {
 }
 
 func (h *handler) render(w http.ResponseWriter, name string, data any) {
+	h.renderStatus(w, http.StatusOK, name, data)
+}
+
+func (h *handler) renderStatus(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
 	if err := h.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		h.logger.Error("template render failed", "error", err, "template", name)
-		http.Error(w, "template render failed", http.StatusInternalServerError)
 	}
 }
 

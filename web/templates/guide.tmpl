@@ -1,0 +1,73 @@
+{{define "guide"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>{{.Repo}} · ContextPort</title>
+    <link rel="icon" href="/static/favicon.svg" />
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body class="guest">
+    <header class="guest-bar">
+      <p class="wordmark">ContextPort</p>
+      <div>
+        <h1>{{.Repo}}</h1>
+        <p>{{.Branch}} · read only · until {{.Expires}}</p>
+      </div>
+    </header>
+    <article class="guide">
+      <section>
+        <h2>What this is</h2>
+        <p>{{.Intro}}</p>
+      </section>
+      <section>
+        <h2>How to read</h2>
+        <p>List the tree first. Open only the files the task needs.</p>
+        <ul>
+          <li><code>GET {{.TreeURL}}</code> returns <code>{"entries":[{"path","type","size"}]}</code>. <code>type</code> is <code>blob</code> or <code>tree</code>.</li>
+          <li><code>GET {{.BlobURL}}?path=</code> returns one file. Skip a response with <code>binary</code> or <code>too_large</code> set. <code>content</code> is omitted for those.</li>
+          <li><code>GET {{.CommitsURL}}</code> returns <code>{"commits":[{"sha","message","author","date"}]}</code>. Use it only when the question is about history.</li>
+        </ul>
+      </section>
+      {{if not .TreeError}}
+      <section>
+        <h2>Where to start</h2>
+        {{if .Start}}
+        <ul>
+          {{range $i, $path := .Start}}
+          <li><a href="{{index $.StartHrefs $i}}">{{$path}}</a></li>
+          {{end}}
+        </ul>
+        {{else}}
+        <p>None of the usual orientation files are in this tree.</p>
+        {{end}}
+      </section>
+      <section>
+        <h2>Then pick a task</h2>
+        <p>Understand the system. Read the orientation files, then the process entrypoint and the module file.</p>
+        <p>Review or change one area. Open that directory, the tests beside it, and the file that wires it in.</p>
+        <p>Trace a bug. Open the file named by the error, its test, then commits.</p>
+      </section>
+      <section>
+        <h2>Map</h2>
+        {{if .MapEmpty}}
+        <p>This tree is empty.</p>
+        {{else}}
+        <ul>
+          {{range .Map}}
+          <li>{{.Name}} · {{.Count}} entries</li>
+          {{end}}
+        </ul>
+        {{if .MapRest}}<p>The tree endpoint lists the rest.</p>{{end}}
+        {{end}}
+      </section>
+      {{else}}
+      <p>repository could not be read</p>
+      {{end}}
+      <p><a href="{{.BrowseURL}}">File browser</a></p>
+    </article>
+  </body>
+</html>
+{{end}}

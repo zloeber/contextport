@@ -73,6 +73,7 @@ After meaningful work, update the scaffold:
 | Understand what exists vs what is planned | `.pattern/context/architecture.md` |
 | Decide whether to reuse or invent | `.pattern/context/decisions.md` |
 | Implement the Cloudflare tunnel | `docs/superpowers/specs/2026-12-14-cloudflare-tunnel-design.md` |
+| Guest reading guide at the copied URL | `docs/superpowers/specs/2026-12-16-guest-guide-design.md` |
 
 ## Current state (2026-12-14)
 

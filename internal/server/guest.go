@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -40,6 +41,60 @@ type commitResponse struct {
 
 func (h *handler) guestRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/s/"+r.PathValue("token")+"/", http.StatusSeeOther)
+}
+
+type guidePage struct {
+	Repo       string
+	Branch     string
+	Expires    string
+	Intro      string
+	TreeURL    string
+	BlobURL    string
+	CommitsURL string
+	BrowseURL  string
+	Start      []string
+	StartHrefs []string
+	Map        []guideRow
+	MapRest    bool
+	MapEmpty   bool
+	TreeError  bool
+}
+
+func (h *handler) guestGuide(w http.ResponseWriter, r *http.Request) {
+	pub, repo, ok := h.resolveGuest(w, r)
+	if !ok {
+		return
+	}
+	token := r.PathValue("token")
+	origin := requestOrigin(r)
+	base := origin + "/s/" + token
+	expires := pub.ExpiresAt.Format("02 Jan 2006 15:04 UTC")
+	page := guidePage{
+		Repo:       repo.Owner + "/" + repo.Name,
+		Branch:     repo.Branch,
+		Expires:    expires,
+		Intro:      "This is a filtered, read-only view of " + repo.Owner + "/" + repo.Name + " on " + repo.Branch + " until " + expires + ". The secret is this URL. A 404 means the link is expired, revoked, or the path was filtered. Do not ask for a GitHub token.",
+		TreeURL:    base + "/api/tree",
+		BlobURL:    base + "/api/blob",
+		CommitsURL: base + "/api/commits",
+		BrowseURL:  base + "/browse",
+	}
+	tree, err := h.hub.VisibleTree(r.Context(), repo)
+	if err != nil {
+		page.TreeError = true
+		h.renderStatus(w, http.StatusBadGateway, "guide", page)
+		return
+	}
+	paths := orientationPaths(tree.Tree)
+	page.Start = paths
+	page.StartHrefs = make([]string, len(paths))
+	for i, item := range paths {
+		page.StartHrefs[i] = page.BlobURL + "?path=" + url.QueryEscape(item)
+	}
+	page.Map, page.MapRest = guideMap(tree.Tree)
+	page.MapEmpty = len(tree.Tree) == 0
+	h.hub.Record(r.Context(), pub.ID, "guide", "", r.RemoteAddr)
+	h.render(w, "guide", page)
 }
 
 func (h *handler) guestPage(w http.ResponseWriter, r *http.Request) {

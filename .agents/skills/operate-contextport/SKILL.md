@@ -26,4 +26,4 @@ That downloads `contextport-{linux|darwin}-{amd64|arm64}` from the latest GitHub
 3. Open `/`, register `owner/name` and a branch, then create a link for 1h, 8h, 24h, or 7 days. Copy the URL when it is shown. It is not shown again. Revoke it from the dashboard when the chat is done.
 4. `CONTEXTPORT_DEMO=1 contextport` serves the built-in handbook and needs no GitHub token. Use that only to learn the guest API.
 
-Give the guest URL to the chat that should read the files. That chat uses the `use-contextport` skill. It calls `GET /s/{capability}/api/tree` and `GET /s/{capability}/api/blob?path=`.
+Give the guest URL to the chat that should read the files. That URL opens a reading guide. The file browser is at the same URL plus `/browse`. That chat uses the `use-contextport` skill. It calls `GET /s/{capability}/api/tree` and `GET /s/{capability}/api/blob?path=`.

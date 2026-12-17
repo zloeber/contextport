@@ -128,6 +128,11 @@ th { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; colo
 .eyebrow { letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.75rem; color: var(--copper); }
 
 .guest { background: var(--guest-bg); color: var(--guest-text); min-height: 100vh; }
+.guide { max-width: 42rem; padding: 1.25rem 1.2rem 3rem; display: grid; gap: 1.1rem; }
+.guide h2 { font-size: 0.95rem; margin: 0; }
+.guide p, .guide li { line-height: 1.45; }
+.guide a { color: inherit; }
+.guide code { font-family: var(--mono); font-size: 0.84rem; }
 .guest-bar {
   display: flex;
   gap: 1rem;

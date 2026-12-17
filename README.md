@@ -32,11 +32,11 @@ sequenceDiagram
     Note over ContextPort,Guest: Expiry or revoke makes the same URL fail
 ```
 
-That guest URL is the piece you would hand to ChatGPT or Claude Desktop. The GitHub token never leaves ContextPort. A client that can make HTTPS GET requests can use /s/{capability}/api/tree, /api/blob, and /api/commits. The HTML page at /s/{capability}/ is the human browser.
+That guest URL is the piece you would hand to ChatGPT or Claude Desktop. The GitHub token never leaves ContextPort. A client that can make HTTPS GET requests can use /s/{capability}/api/tree, /api/blob, and /api/commits. The HTML page at /s/{capability}/ is a reading guide. /s/{capability}/browse is the file browser.
 
 ## Current status
 
-The operator dashboard registers a repository, scans it, and creates a revocable read-only link. Guests open `/s/{capability}/` and browse the filtered tree. Path filtering, the GitHub client, and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See `docs/decisions/0003-reuse-gh-relay.md`.
+The operator dashboard registers a repository, scans it, and creates a revocable read-only link. Guests open `/s/{capability}/` for a reading guide and `/s/{capability}/browse` for the file browser. Path filtering, the GitHub client, and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See `docs/decisions/0003-reuse-gh-relay.md`.
 
 Try it without a GitHub token:
 
