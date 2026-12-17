@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -270,6 +269,15 @@ func TestBlobRejectsNUL(t *testing.T) {
 		t.Fatalf("Blob(zero.txt) err = %v, want ErrNotFound", err)
 	}
 	assertOmitsPath(t, err, dir)
+
+	entries, terr := r.Tree(context.Background())
+	if terr != nil {
+		t.Fatalf("Tree: %v", terr)
+	}
+	zero := mustEntry(t, entries, "zero.txt")
+	if zero.SHA256 != "" {
+		t.Fatalf("zero.txt sha256 = %q, want empty", zero.SHA256)
+	}
 }
 
 func TestBlobRejectsInvalidUTF8(t *testing.T) {
@@ -286,6 +294,15 @@ func TestBlobRejectsInvalidUTF8(t *testing.T) {
 		t.Fatalf("Blob(bad.txt) err = %v, want ErrNotFound", err)
 	}
 	assertOmitsPath(t, err, dir)
+
+	entries, terr := r.Tree(context.Background())
+	if terr != nil {
+		t.Fatalf("Tree: %v", terr)
+	}
+	bad := mustEntry(t, entries, "bad.txt")
+	if bad.SHA256 != "" {
+		t.Fatalf("bad.txt sha256 = %q, want empty", bad.SHA256)
+	}
 }
 
 func TestBlobRejectsHighSeveritySecret(t *testing.T) {
@@ -303,6 +320,15 @@ func TestBlobRejectsHighSeveritySecret(t *testing.T) {
 		t.Fatalf("Blob(key.txt) err = %v, want ErrNotFound", err)
 	}
 	assertOmitsPath(t, err, dir)
+
+	entries, terr := r.Tree(context.Background())
+	if terr != nil {
+		t.Fatalf("Tree: %v", terr)
+	}
+	key := mustEntry(t, entries, "notes/key.txt")
+	if key.SHA256 != "" {
+		t.Fatalf("notes/key.txt sha256 = %q, want empty", key.SHA256)
+	}
 }
 
 func TestBlobAllowsMediumSeverityContent(t *testing.T) {
@@ -411,49 +437,108 @@ func TestBlobRejectsSymlinkOutsideRoot(t *testing.T) {
 	}
 }
 
-func TestBlobCapsContextAtTwoSeconds(t *testing.T) {
+func TestTreeSkipsFIFO(t *testing.T) {
 	dir := initRepo(t)
 	if err := unix.Mkfifo(filepath.Join(dir, "block"), 0o644); err != nil {
 		t.Fatalf("mkfifo: %v", err)
 	}
 	r := openReader(t, dir, policy.Options{HonorGitignore: true, MaxFileBytes: 1048576})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
-	start := time.Now()
-	blob, err := r.Blob(ctx, "block")
-	elapsed := time.Since(start)
-	if err == nil {
-		t.Fatalf("Blob(block) = %+v, want deadline", blob)
+	entries, err := r.Tree(context.Background())
+	if err != nil {
+		t.Fatalf("Tree: %v", err)
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Blob(block) err = %v, want deadline exceeded", err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("Tree returned a deadline error")
 	}
-	if elapsed > 3500*time.Millisecond {
-		t.Fatalf("Blob(block) took %s, want the 2s reader cap", elapsed)
+	readme := mustEntry(t, entries, "README.md")
+	if readme.SHA256 == "" {
+		t.Fatal("README.md sha256 is empty")
 	}
-	assertOmitsPath(t, err, dir)
+	if fifo, ok := lookupEntry(entries, "block"); ok {
+		t.Fatalf("Tree included FIFO %+v", fifo)
+	}
+	blob, berr := r.Blob(context.Background(), "block")
+	if berr == nil {
+		t.Fatalf("Blob(block) = %+v, want ErrNotFound", blob)
+	}
+	if !errors.Is(berr, ErrNotFound) {
+		t.Fatalf("Blob(block) err = %v, want ErrNotFound", berr)
+	}
 }
 
-func TestBlobHonorsShorterContext(t *testing.T) {
+func TestSearchSkipsFIFO(t *testing.T) {
 	dir := initRepo(t)
 	if err := unix.Mkfifo(filepath.Join(dir, "block"), 0o644); err != nil {
 		t.Fatalf("mkfifo: %v", err)
 	}
 	r := openReader(t, dir, policy.Options{HonorGitignore: true, MaxFileBytes: 1048576})
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
 
-	start := time.Now()
-	_, err := r.Blob(ctx, "block")
-	elapsed := time.Since(start)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Blob(block) err = %v, want deadline exceeded", err)
+	matches, err := r.Search(context.Background(), "hello", "", false, 10)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
 	}
-	if elapsed > time.Second {
-		t.Fatalf("Blob(block) took %s, want the caller deadline", elapsed)
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("Search returned a deadline error")
 	}
-	assertOmitsPath(t, err, dir)
+	var found bool
+	for _, m := range matches {
+		if m.Path == "README.md" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("matches = %+v, want README.md", matches)
+	}
+}
+
+func TestBlobReadsAncestorGitignoreOnly(t *testing.T) {
+	dir := initRepo(t)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatalf("mkdir locked: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(locked, 0o755)
+	})
+	if err := os.Mkdir(filepath.Join(dir, "notes"), 0o755); err != nil {
+		t.Fatalf("mkdir notes: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes", ".gitignore"), []byte("skip.go\n"), 0o644); err != nil {
+		t.Fatalf("write notes/.gitignore: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes", "a.go"), []byte("package notes\n"), 0o644); err != nil {
+		t.Fatalf("write notes/a.go: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes", "skip.go"), []byte("package skip\n"), 0o644); err != nil {
+		t.Fatalf("write notes/skip.go: %v", err)
+	}
+	r := openReader(t, dir, policy.Options{HonorGitignore: true, MaxFileBytes: 1048576})
+
+	blob, err := r.Blob(context.Background(), "README.md")
+	if err != nil {
+		t.Fatalf("Blob(README.md): %v", err)
+	}
+	if blob.Content == "" {
+		t.Fatal("README.md content is empty")
+	}
+	notes, err := r.Blob(context.Background(), "notes/a.go")
+	if err != nil {
+		t.Fatalf("Blob(notes/a.go): %v", err)
+	}
+	if notes.Content != "package notes\n" {
+		t.Fatalf("notes/a.go = %q", notes.Content)
+	}
+	skipped, err := r.Blob(context.Background(), "notes/skip.go")
+	if err == nil {
+		t.Fatalf("Blob(notes/skip.go) = %+v, want ErrNotFound", skipped)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Blob(notes/skip.go) err = %v, want ErrNotFound", err)
+	}
+	if _, err := r.Status(context.Background()); err != nil {
+		t.Fatalf("Status: %v", err)
+	}
 }
 
 func TestSearchFindsLiteralSubstring(t *testing.T) {

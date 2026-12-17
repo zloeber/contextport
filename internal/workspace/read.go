@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -33,7 +34,8 @@ var errWorkspaceRoot = errors.New("workspace root is not usable")
 var errWorkspaceRead = errors.New("workspace read failed")
 
 // Entry is one visible tree record.
-// Type is "file" or "dir". SHA256 is empty for directories and binary files.
+// Type is "file" or "dir". SHA256 is empty for directories, binary files,
+// and files whose bytes Blob will not return.
 type Entry struct {
 	Path   string
 	Type   string
@@ -114,7 +116,7 @@ func (r *Reader) Blob(ctx context.Context, rel string) (Blob, error) {
 	if err != nil {
 		return Blob{}, ErrNotFound
 	}
-	rules, err := r.rules(ctx)
+	rules, err := r.rulesFor(ctx, []string{cleaned})
 	if err != nil {
 		return Blob{}, err
 	}
@@ -209,12 +211,20 @@ func (r *Reader) Status(ctx context.Context) (Meta, error) {
 	if err != nil {
 		return Meta{}, r.scrub(err)
 	}
-	rules, err := r.rules(ctx)
-	if err != nil {
-		return Meta{}, err
-	}
 	if len(meta.Entries) == 0 {
 		return meta, nil
+	}
+	rels := make([]string, 0, len(meta.Entries))
+	for _, entry := range meta.Entries {
+		rel, cleanErr := policy.Clean(entry.Path)
+		if cleanErr != nil {
+			continue
+		}
+		rels = append(rels, rel)
+	}
+	rules, err := r.rulesFor(ctx, rels)
+	if err != nil {
+		return Meta{}, err
 	}
 	kept := make([]StatusEntry, 0, len(meta.Entries))
 	for _, entry := range meta.Entries {
@@ -301,7 +311,9 @@ func (r *Reader) collect(ctx context.Context, logical, resolved string, rules []
 				continue
 			}
 			entry.Size = int64(len(data))
-			entry.SHA256 = hashHex(data)
+			if r.exposeContent(rel, data) {
+				entry.SHA256 = hashHex(data)
+			}
 		}
 		if *left <= 0 {
 			break
@@ -353,6 +365,45 @@ func (r *Reader) visitFiles(ctx context.Context, logical, resolved string, rules
 		}
 	}
 	return nil
+}
+
+func (r *Reader) rulesFor(ctx context.Context, rels []string) ([]policy.Rule, error) {
+	var rules []policy.Rule
+	loaded := map[string]struct{}{}
+	load := func(dir string) error {
+		if _, ok := loaded[dir]; ok {
+			return nil
+		}
+		loaded[dir] = struct{}{}
+		rel := ".gitignore"
+		if dir != "" {
+			rel = dir + "/.gitignore"
+		}
+		return r.appendGitignore(ctx, rel, dir, &rules)
+	}
+	if err := load(""); err != nil {
+		return nil, r.scrub(err)
+	}
+	for _, rel := range rels {
+		parent := path.Dir(rel)
+		if parent == "." || parent == "/" {
+			continue
+		}
+		acc := ""
+		for _, seg := range strings.Split(parent, "/") {
+			if seg == "" || seg == "." {
+				continue
+			}
+			acc = joinRel(acc, seg)
+			if policy.MandatoryDeny(acc) {
+				break
+			}
+			if err := load(acc); err != nil {
+				return nil, r.scrub(err)
+			}
+		}
+	}
+	return rules, nil
 }
 
 func (r *Reader) rules(ctx context.Context) ([]policy.Rule, error) {
@@ -455,7 +506,7 @@ func (r *Reader) readVisible(ctx context.Context, rel string, rules []policy.Rul
 	if err != nil {
 		return nil, err
 	}
-	if rejectedContent(data) || r.highSeverity(rel, data) {
+	if !r.exposeContent(rel, data) {
 		return nil, ErrNotFound
 	}
 	return data, nil
@@ -583,6 +634,10 @@ func (r *Reader) classify(rel, abs string, de os.DirEntry) (bool, string, os.Fil
 	return false, abs, info, true
 }
 
+func (r *Reader) exposeContent(rel string, data []byte) bool {
+	return !rejectedContent(data) && !r.highSeverity(rel, data)
+}
+
 func (r *Reader) highSeverity(rel string, data []byte) bool {
 	for _, finding := range r.scan.ScanContent(rel, data) {
 		if finding.Severity == secretscan.SeverityHigh {
@@ -641,9 +696,6 @@ func readLimited(ctx context.Context, abs string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info.Mode()&os.ModeNamedPipe != 0 {
-		return readPipe(ctx, abs, max)
-	}
 	if !info.Mode().IsRegular() {
 		return nil, policy.ErrPath
 	}
@@ -663,49 +715,6 @@ func readLimited(ctx context.Context, abs string, max int64) ([]byte, error) {
 		return nil, policy.ErrOversize
 	}
 	return data, nil
-}
-
-func readPipe(ctx context.Context, abs string, max int64) ([]byte, error) {
-	type result struct {
-		data []byte
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		f, err := os.Open(abs)
-		if err != nil {
-			ch <- result{err: err}
-			return
-		}
-		defer func() { _ = f.Close() }()
-		limit := max + 1
-		if limit < 1 {
-			limit = 1
-		}
-		data, err := io.ReadAll(io.LimitReader(f, limit))
-		ch <- result{data: data, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		go unblockPipe(abs)
-		return nil, ctx.Err()
-	case res := <-ch:
-		if res.err != nil {
-			return nil, res.err
-		}
-		if max >= 0 && int64(len(res.data)) > max {
-			return nil, policy.ErrOversize
-		}
-		return res.data, nil
-	}
-}
-
-func unblockPipe(abs string) {
-	f, err := os.OpenFile(abs, os.O_WRONLY, 0)
-	if err != nil {
-		return
-	}
-	_ = f.Close()
 }
 
 func rejectedContent(data []byte) bool {
