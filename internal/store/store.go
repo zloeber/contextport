@@ -71,6 +71,51 @@ type AuditEvent struct {
 	TokenPrefix   string
 }
 
+type Workspace struct {
+	ID             string
+	Name           string
+	RootPath       string
+	HonorGitignore bool
+	MaxFileBytes   int64
+	Allow          string
+	Deny           string
+	CreatedAt      time.Time
+}
+
+type Capability struct {
+	ID          string
+	WorkspaceID string
+	TokenHash   string
+	TokenPrefix string
+	Scope       string
+	ExpiresAt   time.Time
+	RevokedAt   *time.Time
+	CreatedAt   time.Time
+}
+
+type Changeset struct {
+	ID           string
+	WorkspaceID  string
+	CapabilityID string
+	Status       string
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	ValidatedAt  *time.Time
+	ApprovedAt   *time.Time
+	AppliedAt    *time.Time
+	Error        string
+}
+
+type ChangesetFile struct {
+	ChangesetID  string
+	Path         string
+	Operation    string
+	BaseSHA256   string
+	StagedSHA256 string
+	SizeBytes    int64
+	ResultSHA256 string
+}
+
 type Store struct {
 	db *sql.DB
 }
@@ -92,7 +137,7 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, schema); err != nil {
+	if err := migrate(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
@@ -278,6 +323,223 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEvent, error) 
 	return out, rows.Err()
 }
 
+func (s *Store) CreateWorkspace(ctx context.Context, name, rootPath string, honorGitignore bool, maxFileBytes int64, allow, deny string) (Workspace, error) {
+	id, err := newID()
+	if err != nil {
+		return Workspace{}, err
+	}
+	now := time.Now().UTC()
+	honor := 0
+	if honorGitignore {
+		honor = 1
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO workspaces (id, name, root_path, honor_gitignore, max_file_bytes, allow_patterns, deny_patterns, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, name, rootPath, honor, maxFileBytes, allow, deny, formatTime(now))
+	if err != nil {
+		return Workspace{}, err
+	}
+	return s.GetWorkspace(ctx, id)
+}
+
+func (s *Store) ListWorkspaces(ctx context.Context) ([]Workspace, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, root_path, honor_gitignore, max_file_bytes, allow_patterns, deny_patterns, created_at
+		FROM workspaces ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Workspace
+	for rows.Next() {
+		ws, err := scanWorkspace(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ws)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetWorkspace(ctx context.Context, id string) (Workspace, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, name, root_path, honor_gitignore, max_file_bytes, allow_patterns, deny_patterns, created_at
+		FROM workspaces WHERE id = ?`, id)
+	ws, err := scanWorkspace(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Workspace{}, ErrNotFound
+	}
+	return ws, err
+}
+
+func (s *Store) DeleteWorkspace(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM workspaces WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) CreateCapability(ctx context.Context, workspaceID, hash, prefix, scope string, expires, now time.Time) (Capability, error) {
+	id, err := newID()
+	if err != nil {
+		return Capability{}, err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO capabilities (id, workspace_id, token_hash, token_prefix, scope, expires_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, workspaceID, hash, prefix, scope, formatTime(expires.UTC()), formatTime(now.UTC()))
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return Capability{}, ErrConflict
+		}
+		return Capability{}, err
+	}
+	return s.getCapability(ctx, id)
+}
+
+func (s *Store) FindCapability(ctx context.Context, hash string, now time.Time) (Capability, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, workspace_id, token_hash, token_prefix, scope, expires_at, revoked_at, created_at
+		FROM capabilities WHERE token_hash = ?`, hash)
+	capability, err := scanCapability(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Capability{}, ErrNotFound
+	}
+	if err != nil {
+		return Capability{}, err
+	}
+	if capability.RevokedAt != nil || !capability.ExpiresAt.After(now) {
+		return Capability{}, ErrNotFound
+	}
+	return capability, nil
+}
+
+func (s *Store) RevokeCapability(ctx context.Context, id string, at time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE capabilities SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, formatTime(at.UTC()), id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) CreateChangeset(ctx context.Context, workspaceID, capabilityID string, expires, now time.Time) (Changeset, error) {
+	id, err := newID()
+	if err != nil {
+		return Changeset{}, err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO changesets (id, workspace_id, capability_id, status, created_at, expires_at)
+		VALUES (?, ?, ?, 'open', ?, ?)`,
+		id, workspaceID, capabilityID, formatTime(now.UTC()), formatTime(expires.UTC()))
+	if err != nil {
+		return Changeset{}, err
+	}
+	return s.GetChangeset(ctx, id, workspaceID)
+}
+
+func (s *Store) UpsertChangesetFile(ctx context.Context, changesetID, path, operation, baseSHA256, stagedSHA256 string, sizeBytes int64) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO changeset_files (changeset_id, path, operation, base_sha256, staged_sha256, size_bytes)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(changeset_id, path) DO UPDATE SET
+			operation = excluded.operation,
+			base_sha256 = excluded.base_sha256,
+			staged_sha256 = excluded.staged_sha256,
+			size_bytes = excluded.size_bytes,
+			result_sha256 = NULL`,
+		changesetID, path, operation, baseSHA256, stagedSHA256, sizeBytes)
+	return err
+}
+
+func (s *Store) ListChangesetFiles(ctx context.Context, changesetID string) ([]ChangesetFile, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT changeset_id, path, operation, base_sha256, staged_sha256, size_bytes, result_sha256
+		FROM changeset_files WHERE changeset_id = ? ORDER BY path`, changesetID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ChangesetFile
+	for rows.Next() {
+		file, err := scanChangesetFile(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, file)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetChangeset(ctx context.Context, id, workspaceID string) (Changeset, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error
+		FROM changesets WHERE id = ? AND workspace_id = ?`, id, workspaceID)
+	cs, err := scanChangeset(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Changeset{}, ErrNotFound
+	}
+	return cs, err
+}
+
+func (s *Store) UpdateChangesetStatus(ctx context.Context, id, workspaceID, status, errText string, at time.Time) error {
+	stamp := formatTime(at.UTC())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE changesets
+		SET status = ?,
+			error = ?,
+			validated_at = CASE WHEN ? = 'validated' THEN ? ELSE validated_at END,
+			approved_at = CASE WHEN ? = 'approved' THEN ? ELSE approved_at END,
+			applied_at = CASE WHEN ? = 'applied' THEN ? ELSE applied_at END
+		WHERE id = ? AND workspace_id = ?`,
+		status, errText,
+		status, stamp,
+		status, stamp,
+		status, stamp,
+		id, workspaceID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteChangeset(ctx context.Context, id, workspaceID string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM changesets WHERE id = ? AND workspace_id = ?`, id, workspaceID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) getPublication(ctx context.Context, where string, arg any) (Publication, error) {
 	row := s.db.QueryRowContext(ctx, publicationSelect()+` WHERE `+where, arg)
 	pub, err := scanPublication(row)
@@ -347,6 +609,109 @@ func scanPublication(row rowScanner) (Publication, error) {
 		pub.RevokedAt = &ts
 	}
 	return pub, nil
+}
+
+func (s *Store) getCapability(ctx context.Context, id string) (Capability, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, workspace_id, token_hash, token_prefix, scope, expires_at, revoked_at, created_at
+		FROM capabilities WHERE id = ?`, id)
+	capability, err := scanCapability(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Capability{}, ErrNotFound
+	}
+	return capability, err
+}
+
+func scanWorkspace(row rowScanner) (Workspace, error) {
+	var ws Workspace
+	var honor int
+	var created string
+	if err := row.Scan(&ws.ID, &ws.Name, &ws.RootPath, &honor, &ws.MaxFileBytes, &ws.Allow, &ws.Deny, &created); err != nil {
+		return Workspace{}, err
+	}
+	ws.HonorGitignore = honor != 0
+	ts, err := parseTime(created)
+	if err != nil {
+		return Workspace{}, err
+	}
+	ws.CreatedAt = ts
+	return ws, nil
+}
+
+func scanCapability(row rowScanner) (Capability, error) {
+	var capability Capability
+	var expires, created string
+	var revoked sql.NullString
+	if err := row.Scan(&capability.ID, &capability.WorkspaceID, &capability.TokenHash, &capability.TokenPrefix, &capability.Scope, &expires, &revoked, &created); err != nil {
+		return Capability{}, err
+	}
+	var err error
+	if capability.ExpiresAt, err = parseTime(expires); err != nil {
+		return Capability{}, err
+	}
+	if capability.CreatedAt, err = parseTime(created); err != nil {
+		return Capability{}, err
+	}
+	if revoked.Valid && revoked.String != "" {
+		ts, err := parseTime(revoked.String)
+		if err != nil {
+			return Capability{}, err
+		}
+		capability.RevokedAt = &ts
+	}
+	return capability, nil
+}
+
+func scanChangeset(row rowScanner) (Changeset, error) {
+	var cs Changeset
+	var created, expires string
+	var validated, approved, applied sql.NullString
+	if err := row.Scan(
+		&cs.ID, &cs.WorkspaceID, &cs.CapabilityID, &cs.Status, &created, &expires,
+		&validated, &approved, &applied, &cs.Error,
+	); err != nil {
+		return Changeset{}, err
+	}
+	var err error
+	if cs.CreatedAt, err = parseTime(created); err != nil {
+		return Changeset{}, err
+	}
+	if cs.ExpiresAt, err = parseTime(expires); err != nil {
+		return Changeset{}, err
+	}
+	if cs.ValidatedAt, err = parseNullTime(validated); err != nil {
+		return Changeset{}, err
+	}
+	if cs.ApprovedAt, err = parseNullTime(approved); err != nil {
+		return Changeset{}, err
+	}
+	if cs.AppliedAt, err = parseNullTime(applied); err != nil {
+		return Changeset{}, err
+	}
+	return cs, nil
+}
+
+func scanChangesetFile(row rowScanner) (ChangesetFile, error) {
+	var file ChangesetFile
+	var result sql.NullString
+	if err := row.Scan(&file.ChangesetID, &file.Path, &file.Operation, &file.BaseSHA256, &file.StagedSHA256, &file.SizeBytes, &result); err != nil {
+		return ChangesetFile{}, err
+	}
+	if result.Valid {
+		file.ResultSHA256 = result.String
+	}
+	return file, nil
+}
+
+func parseNullTime(value sql.NullString) (*time.Time, error) {
+	if !value.Valid || value.String == "" {
+		return nil, nil
+	}
+	ts, err := parseTime(value.String)
+	if err != nil {
+		return nil, err
+	}
+	return &ts, nil
 }
 
 func newID() (string, error) {
