@@ -94,8 +94,14 @@ func Load() (Config, error) {
 	cfg := Default()
 
 	cfg.Server.ListenAddr = getEnv("CONTEXTPORT_LISTEN_ADDR", cfg.Server.ListenAddr)
-	cfg.Storage.DataDir = getEnv("CONTEXTPORT_DATA_DIR", cfg.Storage.DataDir)
-	cfg.Storage.DatabasePath = getEnv("CONTEXTPORT_DATABASE_PATH", cfg.Storage.DatabasePath)
+	if dataDir, ok := os.LookupEnv("CONTEXTPORT_DATA_DIR"); ok {
+		cfg.Storage.DataDir = dataDir
+	}
+	if dbPath, ok := os.LookupEnv("CONTEXTPORT_DATABASE_PATH"); ok {
+		cfg.Storage.DatabasePath = dbPath
+	} else if _, ok := os.LookupEnv("CONTEXTPORT_DATA_DIR"); ok {
+		cfg.Storage.DatabasePath = filepath.Join(cfg.Storage.DataDir, "contextport.db")
+	}
 	cfg.Workspace = getEnv("CONTEXTPORT_WORKSPACE", cfg.Workspace)
 	cfg.OperatorToken = getEnv("CONTEXTPORT_OPERATOR_TOKEN", "")
 	cfg.Tunnel.Mode = TunnelMode(strings.ToLower(strings.TrimSpace(getEnv("CONTEXTPORT_TUNNEL", string(cfg.Tunnel.Mode)))))

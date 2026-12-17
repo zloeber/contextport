@@ -34,7 +34,7 @@ Environment variables:
 
 - `CONTEXTPORT_LISTEN_ADDR` (default: `127.0.0.1:8080`)
 - `CONTEXTPORT_DATA_DIR` (default: `./data`)
-- `CONTEXTPORT_DATABASE_PATH` (default: `./data/contextport.db`)
+- `CONTEXTPORT_DATABASE_PATH` (default: `./data/contextport.db`; when unset, `contextport.db` inside `CONTEXTPORT_DATA_DIR`)
 - `CONTEXTPORT_LOG_LEVEL` (`debug|info|warn|error`)
 - `CONTEXTPORT_WORKSPACE` (local Git working tree; empty leaves registration to the dashboard)
 - `CONTEXTPORT_MAX_REQUEST_BYTES` (default: `4194304`, 4 MiB)

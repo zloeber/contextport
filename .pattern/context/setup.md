@@ -31,7 +31,7 @@ A released binary is installed with `sh install.sh`. It fetches `https://github.
 |----------|---------|--------|
 | `CONTEXTPORT_LISTEN_ADDR` | `127.0.0.1:8080` | Empty string fails `Validate` |
 | `CONTEXTPORT_DATA_DIR` | `./data` | Staging directories live here, mode `0700`, outside the work tree |
-| `CONTEXTPORT_DATABASE_PATH` | `./data/contextport.db` | SQLite. Opened by `internal/app` |
+| `CONTEXTPORT_DATABASE_PATH` | `./data/contextport.db` | SQLite. Opened by `internal/app`. When unset, it is `contextport.db` inside `CONTEXTPORT_DATA_DIR` |
 | `CONTEXTPORT_WORKSPACE` | empty | Local Git working tree. Stored as an absolute path. Empty leaves registration to the dashboard |
 | `CONTEXTPORT_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `CONTEXTPORT_MAX_REQUEST_BYTES` | `4194304` | 4 MiB. `Server.MaxRequestBytes`. Must be a positive int64 |

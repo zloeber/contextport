@@ -53,6 +53,52 @@ func TestLoadOverrideAndValidation(t *testing.T) {
 	}
 }
 
+func TestDatabasePathFollowsDataDir(t *testing.T) {
+	t.Setenv("CONTEXTPORT_DATA_DIR", "/var/contextport-data")
+	unsetEnv(t, "CONTEXTPORT_DATABASE_PATH")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Storage.DataDir != "/var/contextport-data" || cfg.Storage.DatabasePath != "/var/contextport-data/contextport.db" {
+		t.Fatalf("storage = %+v", cfg.Storage)
+	}
+
+	t.Setenv("CONTEXTPORT_DATABASE_PATH", "/var/elsewhere/contextport.db")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Storage.DataDir != "/var/contextport-data" || cfg.Storage.DatabasePath != "/var/elsewhere/contextport.db" {
+		t.Fatalf("storage = %+v", cfg.Storage)
+	}
+
+	unsetEnv(t, "CONTEXTPORT_DATA_DIR")
+	unsetEnv(t, "CONTEXTPORT_DATABASE_PATH")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Storage.DataDir != "./data" || cfg.Storage.DatabasePath != "./data/contextport.db" {
+		t.Fatalf("storage = %+v", cfg.Storage)
+	}
+}
+
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	prev, had := os.LookupEnv(key)
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatalf("unset %s: %v", key, err)
+	}
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv(key, prev)
+			return
+		}
+		_ = os.Unsetenv(key)
+	})
+}
+
 func TestAllowVCSMetadataWrites(t *testing.T) {
 	t.Setenv("CONTEXTPORT_ALLOW_VCS_METADATA_WRITES", "1")
 	cfg, err := Load()
