@@ -89,6 +89,18 @@ func TestInspectBareRepository(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Inspect(bare) = %+v, want error", meta)
 	}
+	assertErrorOmitsRoot(t, err, dir)
+}
+
+func TestInspectNonRepoErrorOmitsRoot(t *testing.T) {
+	requireGit(t)
+	dir := t.TempDir()
+
+	meta, err := Inspect(context.Background(), dir)
+	if err == nil {
+		t.Fatalf("Inspect(non-repo) = %+v, want error", meta)
+	}
+	assertErrorOmitsRoot(t, err, dir)
 }
 
 func TestInspectDoesNotChangeHeadOrDirtyFile(t *testing.T) {
@@ -321,6 +333,21 @@ func assertHead(t *testing.T, head string) {
 		default:
 			t.Fatalf("Head = %q, want 40 hex chars", head)
 		}
+	}
+}
+
+func assertErrorOmitsRoot(t *testing.T, err error, dir string) {
+	t.Helper()
+	text := err.Error()
+	if strings.Contains(text, dir) {
+		t.Fatalf("Inspect error %q contains root %q", text, dir)
+	}
+	resolved, rerr := filepath.EvalSymlinks(dir)
+	if rerr == nil && resolved != dir && strings.Contains(text, resolved) {
+		t.Fatalf("Inspect error %q contains root %q", text, resolved)
+	}
+	if strings.Contains(text, "fatal:") {
+		t.Fatalf("Inspect error %q includes git stderr", text)
 	}
 }
 
