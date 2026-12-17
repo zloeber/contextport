@@ -116,7 +116,7 @@ func (r *Reader) Blob(ctx context.Context, rel string) (Blob, error) {
 	if err != nil {
 		return Blob{}, ErrNotFound
 	}
-	rules, err := r.rulesFor(ctx, []string{cleaned})
+	rules, err := r.rulesFor(ctx, r.withTargets([]string{cleaned}))
 	if err != nil {
 		return Blob{}, err
 	}
@@ -222,7 +222,7 @@ func (r *Reader) Status(ctx context.Context) (Meta, error) {
 		}
 		rels = append(rels, rel)
 	}
-	rules, err := r.rulesFor(ctx, rels)
+	rules, err := r.rulesFor(ctx, r.withTargets(rels))
 	if err != nil {
 		return Meta{}, err
 	}
@@ -365,6 +365,23 @@ func (r *Reader) visitFiles(ctx context.Context, logical, resolved string, rules
 		}
 	}
 	return nil
+}
+
+func (r *Reader) withTargets(rels []string) []string {
+	out := make([]string, 0, len(rels)*2)
+	for _, rel := range rels {
+		out = append(out, rel)
+		abs, _, err := r.statResolved(rel)
+		if err != nil {
+			continue
+		}
+		target, err := r.relInside(abs)
+		if err != nil || target == rel {
+			continue
+		}
+		out = append(out, target)
+	}
+	return out
 }
 
 func (r *Reader) rulesFor(ctx context.Context, rels []string) ([]policy.Rule, error) {

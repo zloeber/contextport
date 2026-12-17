@@ -407,6 +407,47 @@ func TestBlobFollowsSymlinkInsideRoot(t *testing.T) {
 	}
 }
 
+func TestBlobAppliesTargetGitignore(t *testing.T) {
+	dir := initRepo(t)
+	notes := filepath.Join(dir, "notes")
+	if err := os.Mkdir(notes, 0o755); err != nil {
+		t.Fatalf("mkdir notes: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(notes, ".gitignore"), []byte("skip.go\n"), 0o644); err != nil {
+		t.Fatalf("write notes/.gitignore: %v", err)
+	}
+	body := []byte("package skip\n")
+	if err := os.WriteFile(filepath.Join(notes, "skip.go"), body, 0o644); err != nil {
+		t.Fatalf("write skip.go: %v", err)
+	}
+	if err := os.Symlink("notes/skip.go", filepath.Join(dir, "link.md")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	r := openReader(t, dir, policy.Options{HonorGitignore: true, MaxFileBytes: 1048576})
+
+	blob, err := r.Blob(context.Background(), "link.md")
+	if err == nil {
+		t.Fatalf("Blob(link.md) = %+v, want ErrNotFound", blob)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Blob(link.md) err = %v, want ErrNotFound", err)
+	}
+
+	entries, err := r.Tree(context.Background())
+	if err != nil {
+		t.Fatalf("Tree: %v", err)
+	}
+	want := sha256Hex(body)
+	for _, e := range entries {
+		if e.SHA256 == want {
+			t.Fatalf("Tree published skip.go hash on %s", e.Path)
+		}
+	}
+	if link, ok := lookupEntry(entries, "link.md"); ok && link.SHA256 != "" {
+		t.Fatalf("link.md sha256 = %q, want empty", link.SHA256)
+	}
+}
+
 func TestBlobRejectsSymlinkOutsideRoot(t *testing.T) {
 	r, dir := newFixture(t, true)
 	outsideDir := t.TempDir()
