@@ -70,6 +70,33 @@ func TestChangesetProposeApplyRequiresApproval(t *testing.T) {
 	assertAppliedREADME(t, fx, applied, "goodbye\n")
 }
 
+func TestChangesetRestageClearsApproval(t *testing.T) {
+	fx := newWorkspaceFixture(t, "propose")
+	original := readRepoFileHTTP(t, fx.root, "README.md")
+	id := openValidatedReplace(t, fx, "goodbye\n")
+	cookie, csrf := operatorSession(t, fx)
+	approved := fx.postForm(fx.operator, "/changesets/"+id+"/approve", cookie, url.Values{"csrf": {csrf}}, "")
+	if approved.Code != http.StatusSeeOther {
+		t.Fatalf("approve status = %d body = %s", approved.Code, redactWorkspace(approved.Body.String(), fx))
+	}
+	restaged := fx.send(fx.operator, http.MethodPut, "/api/v1/changesets/"+id+"/files", fx.token, map[string]any{
+		"path":        "README.md",
+		"operation":   "replace",
+		"base_sha256": hashBytes(t, original),
+		"content":     "other\n",
+	})
+	if restaged.Code != http.StatusOK {
+		t.Fatalf("restage status = %d body = %s", restaged.Code, redactWorkspace(restaged.Body.String(), fx))
+	}
+	applied := fx.send(fx.guest, http.MethodPost, "/api/v1/changesets/"+id+"/apply", fx.token, map[string]any{})
+	if applied.Code != http.StatusForbidden {
+		t.Fatalf("restaged apply status = %d body = %s", applied.Code, redactWorkspace(applied.Body.String(), fx))
+	}
+	if !bytes.Equal(readRepoFileHTTP(t, fx.root, "README.md"), original) {
+		t.Fatalf("restaged apply wrote README.md")
+	}
+}
+
 func TestChangesetApplyScopeFromValidated(t *testing.T) {
 	fx := newWorkspaceFixture(t, "apply")
 	id := openValidatedReplace(t, fx, "goodbye\n")

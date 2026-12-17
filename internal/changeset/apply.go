@@ -479,11 +479,15 @@ func placeFile(dir, dest string, data []byte, replace bool) (string, error) {
 	} else if replace {
 		return "", &Rejection{Code: "missing"}
 	}
+	mode := os.FileMode(0o644)
+	if exists && replace {
+		mode = info.Mode() & 0o777
+	}
 	tmp, err := uniqueName(dir, ".contextport-part-")
 	if err != nil {
 		return "", err
 	}
-	if err := writeTemp(tmp, data); err != nil {
+	if err := writeTemp(tmp, data, mode); err != nil {
 		return "", errors.New("write file")
 	}
 	backup := ""
@@ -517,12 +521,12 @@ func placeFile(dir, dest string, data []byte, replace bool) (string, error) {
 	return backup, nil
 }
 
-func writeTemp(path string, data []byte) error {
+func writeTemp(path string, data []byte, mode os.FileMode) error {
 	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
 	if err != nil {
 		return err
 	}
-	if err := unix.Fchmod(fd, 0o644); err != nil {
+	if err := unix.Fchmod(fd, uint32(mode&0o777)); err != nil {
 		_ = unix.Close(fd)
 		_ = os.Remove(path)
 		return err

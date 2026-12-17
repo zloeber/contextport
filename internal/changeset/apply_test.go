@@ -193,6 +193,32 @@ func TestApplyScopeFromValidated(t *testing.T) {
 	assertNoApplyDebris(t, fx.root)
 }
 
+func TestApplyReplaceKeepsExecutableMode(t *testing.T) {
+	fx := newStageFixture(t)
+	readme := filepath.Join(fx.root, "README.md")
+	if err := os.Chmod(readme, 0o755); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	cs := fx.open(t, time.Hour)
+	stageReplace(t, fx, cs.ID, "README.md", "goodbye\n")
+	if err := fx.stager.Validate(t.Context(), fx.ws, cs.ID); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if _, err := fx.stager.Apply(t.Context(), fx.ws, cs.ID, "apply"); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	info, err := os.Lstat(readme)
+	if err != nil {
+		t.Fatalf("lstat: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.Mode()&0o777 != 0o755 {
+		t.Fatalf("README.md mode = %o", info.Mode())
+	}
+	if !bytesEqual(t, readRepoFile(t, fx.root, "README.md"), []byte("goodbye\n")) {
+		t.Fatalf("README.md = %q", readRepoFile(t, fx.root, "README.md"))
+	}
+}
+
 func TestApplyConcurrentRenamesDoNotInterleave(t *testing.T) {
 	fx := newStageFixture(t)
 	resetApplyHooks(t)

@@ -408,12 +408,12 @@ func (s *Store) UpdateChangesetStatus(ctx context.Context, id, workspaceID, stat
 		SET status = ?,
 			error = ?,
 			validated_at = CASE WHEN ? = 'validated' THEN ? ELSE validated_at END,
-			approved_at = CASE WHEN ? = 'approved' THEN ? ELSE approved_at END,
+			approved_at = CASE WHEN ? = 'approved' THEN ? WHEN ? = 'open' THEN NULL ELSE approved_at END,
 			applied_at = CASE WHEN ? = 'applied' THEN ? ELSE applied_at END
 		WHERE id = ? AND workspace_id = ?`,
 		status, errText,
 		status, stamp,
-		status, stamp,
+		status, stamp, status,
 		status, stamp,
 		id, workspaceID)
 	if err != nil {
