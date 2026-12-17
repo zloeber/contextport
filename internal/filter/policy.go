@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// DefaultDeny hides common secret paths. It is the dashboard's starting deny list.
+const DefaultDeny = ".env,.env.*,secrets/**,*.pem,*.key,id_rsa,id_ed25519"
+
 // Policy contains normalized allow and deny path patterns.
 type Policy struct {
 	Allow []string

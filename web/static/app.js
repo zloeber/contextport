@@ -12,6 +12,21 @@ document.querySelectorAll("form[data-once]").forEach((form) => {
   });
 });
 
+const scopeSelect = document.querySelector('select[name="scope"]');
+const ttlSelect = document.querySelector('select[name="ttl"]');
+if (scopeSelect && ttlSelect) {
+  const week = ttlSelect.querySelector('option[value="168h"]');
+  scopeSelect.addEventListener("change", () => {
+    const apply = scopeSelect.value === "apply";
+    if (week) {
+      week.disabled = apply;
+    }
+    if (apply) {
+      ttlSelect.value = "1h";
+    }
+  });
+}
+
 document.querySelectorAll("[data-copy]").forEach((button) => {
   button.addEventListener("click", async () => {
     const value = button.getAttribute("data-copy") || "";

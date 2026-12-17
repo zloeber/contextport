@@ -4,19 +4,20 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/publish"
+	"github.com/zloeber/contextport/internal/filter"
 )
 
 func TestDashboardAndGuestPublication(t *testing.T) {
-	handler := newTestHandler(t, config.Default())
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	cfg := config.Default()
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
+	handler := newTestHandler(t, cfg)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -28,29 +29,30 @@ func TestDashboardAndGuestPublication(t *testing.T) {
 	if !strings.Contains(body, "ContextPort") || !strings.Contains(body, "contextport/handbook") {
 		t.Fatalf("dashboard missing expected copy: %s", body)
 	}
-	postForm(t, client, srv.URL+"/repos", url.Values{
-		"csrf":       {csrfFrom(t, body)},
-		"repository": {"contextport/handbook"},
-		"branch":     {"main"},
-		"allow":      {""},
-		"deny":       {publish.DefaultDeny},
+	postForm(t, client, srv.URL+"/workspaces", url.Values{
+		"csrf":  {csrfFrom(t, body)},
+		"allow": {""},
+		"deny":  {filter.DefaultDeny},
 	})
 	dash := get(t, client, srv.URL+"/")
 	if !strings.Contains(dash, "contextport/handbook") {
 		t.Fatalf("repository was not listed: %s", dash)
 	}
 	revealed := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, dash)},
-		"repository_id": {repositoryID(t, dash)},
-		"ttl":           {"1h"},
+		"csrf":         {csrfFrom(t, dash)},
+		"workspace_id": {workspaceID(t, dash)},
+		"ttl":          {"1h"},
 	})
 	link := guestLink(t, revealed)
 	page := get(t, client, link)
 	if !strings.Contains(page, "contextport/handbook") || !strings.Contains(page, "Do not ask for a GitHub token.") {
 		t.Fatalf("guide = %s", page)
 	}
-	if !strings.Contains(page, "/api/tree") || !strings.Contains(page, "/api/blob") || !strings.Contains(page, "/api/commits") {
+	if !strings.Contains(page, "/api/tree") || !strings.Contains(page, "/api/blob") {
 		t.Fatalf("guide missing endpoints: %s", page)
+	}
+	if strings.Contains(page, "/api/commits") {
+		t.Fatalf("guide still advertises commits: %s", page)
 	}
 	if !strings.Contains(page, "File browser") || !strings.Contains(page, "/browse") {
 		t.Fatalf("guide missing browser link: %s", page)
@@ -97,9 +99,10 @@ func TestDashboardAndGuestPublication(t *testing.T) {
 func TestOperatorLogin(t *testing.T) {
 	cfg := config.Default()
 	cfg.OperatorToken = "desk-token"
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
 	handler := newTestHandler(t, cfg)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -122,15 +125,17 @@ func TestOperatorLogin(t *testing.T) {
 		"csrf":     {csrfFrom(t, failed)},
 		"password": {"desk-token"},
 	})
-	if !strings.Contains(home, "Add a repository") {
+	if !strings.Contains(home, "Add a workspace") {
 		t.Fatalf("dashboard after login = %s", home)
 	}
 }
 
 func TestBlockedPublication(t *testing.T) {
-	handler := newTestHandler(t, config.Default())
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	cfg := config.Default()
+	ln := listenLoopback(t)
+	cfg.Server.ListenAddr = ln.Addr().String()
+	handler := newTestHandler(t, cfg)
+	srv := serveOn(t, ln, handler)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -138,16 +143,15 @@ func TestBlockedPublication(t *testing.T) {
 	client := srv.Client()
 	client.Jar = jar
 	body := get(t, client, srv.URL+"/")
-	postForm(t, client, srv.URL+"/repos", url.Values{
-		"csrf":       {csrfFrom(t, body)},
-		"repository": {"contextport/handbook"},
-		"deny":       {""},
+	postForm(t, client, srv.URL+"/workspaces", url.Values{
+		"csrf": {csrfFrom(t, body)},
+		"deny": {""},
 	})
 	dash := get(t, client, srv.URL+"/")
 	blocked := postForm(t, client, srv.URL+"/publications", url.Values{
-		"csrf":          {csrfFrom(t, dash)},
-		"repository_id": {repositoryID(t, dash)},
-		"ttl":           {"24h"},
+		"csrf":         {csrfFrom(t, dash)},
+		"workspace_id": {workspaceID(t, dash)},
+		"ttl":          {"24h"},
 	})
 	if !strings.Contains(blocked, "Publication blocked") {
 		t.Fatalf("expected block, got %s", blocked)
@@ -198,12 +202,12 @@ func clientDo(t *testing.T, client *http.Client, method, rawURL string, body io.
 	return res
 }
 
-func repositoryID(t *testing.T, body string) string {
+func workspaceID(t *testing.T, body string) string {
 	t.Helper()
-	const key = `name="repository_id"`
+	const key = `name="workspace_id"`
 	i := strings.Index(body, key)
 	if i < 0 {
-		t.Fatalf("repository select not found")
+		t.Fatalf("workspace select not found")
 	}
 	const opt = `value="`
 	j := strings.Index(body[i:], opt)

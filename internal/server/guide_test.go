@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
-
-	"github.com/zloeber/contextport/internal/github"
 )
 
 func TestRequestOrigin(t *testing.T) {
@@ -40,7 +38,7 @@ func newRequest(t *testing.T, raw string) *http.Request {
 }
 
 func TestOrientationAndMap(t *testing.T) {
-	entries := []github.TreeEntry{
+	entries := []guideEntry{
 		{Path: "README.md", Type: "blob"},
 		{Path: "docs/architecture/overview.md", Type: "blob"},
 		{Path: "docs/other/overview.md", Type: "blob"},
@@ -82,9 +80,9 @@ func TestOrientationAndMap(t *testing.T) {
 	if readme.Dir || readme.Count != 1 {
 		t.Fatalf("readme = %#v", readme)
 	}
-	many := make([]github.TreeEntry, 0, 41)
+	many := make([]guideEntry, 0, 41)
 	for i := 0; i < 41; i++ {
-		many = append(many, github.TreeEntry{Path: fmt.Sprintf("f%d", i), Type: "blob"})
+		many = append(many, guideEntry{Path: fmt.Sprintf("f%d", i), Type: "blob"})
 	}
 	rows, rest = guideMap(many)
 	if !rest || len(rows) != 40 {

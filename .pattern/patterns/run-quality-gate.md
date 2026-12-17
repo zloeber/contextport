@@ -24,7 +24,7 @@ Order inside `task check`: `gofmt -w` on `cmd`, `internal`, `tests`, and `web`; 
 - `task test:unit` does not include `./tests/integration/...`. CI's `go test -race ./...` does.
 - golangci-lint enables errcheck. New `Write`, `Close`, and `Encode` calls need an explicit error check or `_ =`.
 - `govulncheck` is not in `.mise.toml`. `task check` fails with "command not found" until `task setup`.
-- The gate does not build the Docker image and does not apply SQL.
+- The gate does not build the Docker image and does not apply SQL as its own step. It also does not run `task test:fuzz`. That task is `go test ./internal/policy/ -fuzz=FuzzClean -fuzztime=20s`. `go test` still executes the `FuzzClean` seed corpus.
 
 ## Verify
 

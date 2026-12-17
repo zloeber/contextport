@@ -126,10 +126,10 @@ func (h *handler) consumeFlash(w http.ResponseWriter, r *http.Request) flashMess
 	return msg
 }
 
-func (h *handler) setReveal(w http.ResponseWriter, r *http.Request, token string) {
+func (h *handler) setReveal(w http.ResponseWriter, r *http.Request, scope, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     revealCookie,
-		Value:    token,
+		Value:    scope + "|" + token,
 		Path:     "/",
 		MaxAge:   120,
 		HttpOnly: true,
@@ -138,13 +138,30 @@ func (h *handler) setReveal(w http.ResponseWriter, r *http.Request, token string
 	})
 }
 
-func (h *handler) consumeReveal(w http.ResponseWriter, r *http.Request) string {
+func (h *handler) consumeReveal(w http.ResponseWriter, r *http.Request) (scope, token string) {
 	cookie, err := r.Cookie(revealCookie)
 	if err != nil || cookie.Value == "" {
-		return ""
+		return "", ""
 	}
 	http.SetCookie(w, &http.Cookie{Name: revealCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
-	return h.publicURL(r, cookie.Value)
+	scope, token, ok := strings.Cut(cookie.Value, "|")
+	if !ok || token == "" {
+		return "read", cookie.Value
+	}
+	return scope, token
+}
+
+func (h *handler) apiBase(r *http.Request) string {
+	if h.tunnel != nil {
+		if origin := strings.TrimRight(h.tunnel.Status().Origin, "/"); origin != "" {
+			return origin + "/api/v1"
+		}
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + "/api/v1"
 }
 
 func (h *handler) publicURL(r *http.Request, token string) string {

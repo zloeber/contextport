@@ -1,5 +1,5 @@
 title: ContextPort
-description: Short-lived read-only URLs for selected context from private git repositories.
+description: Short-lived capabilities for one local Git working tree.
 theme: minima
 permalink: pretty
 baseurl: "/contextport"

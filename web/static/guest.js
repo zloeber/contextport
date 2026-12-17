@@ -2,8 +2,6 @@ const api = document.body.dataset.api || "";
 const treeRoot = document.querySelector("#tree");
 const code = document.querySelector("#code");
 const currentPath = document.querySelector("#current-path");
-const commits = document.querySelector("#commits");
-
 function node() {
   return { name: "", dirs: new Map(), files: [] };
 }
@@ -142,22 +140,4 @@ async function loadTree() {
   }
 }
 
-async function loadCommits() {
-  const response = await fetch(`${api}/commits`);
-  if (!response.ok) return;
-  const payload = await response.json();
-  commits.replaceChildren();
-  for (const commit of payload.commits || []) {
-    const li = document.createElement("li");
-    const sha = document.createElement("span");
-    sha.className = "commit-sha";
-    sha.textContent = commit.sha || "";
-    const message = document.createElement("span");
-    message.textContent = commit.message || "";
-    li.append(sha, message);
-    commits.append(li);
-  }
-}
-
 loadTree().catch(() => setMessage("The repository could not be loaded."));
-loadCommits().catch(() => {});

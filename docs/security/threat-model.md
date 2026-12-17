@@ -1,34 +1,37 @@
-# Threat Model (Initial)
+# Threat Model
 
 ## Assets
 
-- Repository credentials (future integration).
-- Publication capabilities (future phase).
-- Snapshot artifacts and metadata.
-- Operator session and dashboard actions.
+- The local Git working tree ContextPort is pointed at.
+- Capability secrets, stored only as SHA-256 hashes.
+- Staged change-set bytes under the data directory, outside the repository.
+- The operator session and loopback approval of a `propose` change set.
+- Git metadata. The process reads it with a fixed command list. The remote agent does not receive Git credentials.
 
 ## Primary threats
 
-1. Unauthorized publication access.
-2. Secret leakage through source files or logs.
-3. Path traversal and arbitrary file reads.
-4. Excessive request payload abuse.
-5. Cross-site request forgery for management mutations.
+1. A guest listener that also serves the operator dashboard, login, health, registration, or approval.
+2. A capability for one workspace reading or applying another workspace's files or change set.
+3. Secret leakage through source files, change-set bodies, or logs.
+4. Path traversal and symlink escape out of the working tree.
+5. Request bodies over the 4 MiB limit (`CONTEXTPORT_MAX_REQUEST_BYTES` / `MaxRequestBytes`).
+6. Cross-site request forgery on operator mutations, including change-set approval.
+7. A remote agent receiving a Git credential or a Git write command.
 
-## Initial mitigations implemented now
+## Mitigations
 
-- Security headers on all HTTP responses.
-- Request body size limiting.
-- Structured server logs. Capability URLs are redacted to `/s/:token/...`.
-- Localhost default bind address. Non-loopback binds require `CONTEXTPORT_OPERATOR_TOKEN`.
-- Operator session cookie and CSRF token on management forms.
-- Capabilities stored as SHA-256 hashes, with expiry and revocation.
-- Server-side allow/deny filtering before tree listings and file reads.
-- Secret scanning blocks publication when a visible path is high risk.
+- Two listeners. The guest mux serves `/static/`, `/s/{token}/` for a `read` capability, and bearer `/api/v1`. `/`, `/login`, `/healthz`, `/readyz`, `/repos`, `/workspaces`, and `/changesets/{id}/approve` stay on the loopback operator listener.
+- A capability is bound to one workspace. A change set created under another workspace is HTTP 404. The response does not include that workspace's files.
+- Default scope is `read`. `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval, defaults to 1 hour, and maxes at 24 hours.
+- Path policy runs on every read and write: clean, mandatory deny, gitignore, operator globs, symlink containment, size, binary rejection, and secret scan. A high-severity finding blocks the read and the staged write.
+- The HTML browser uses `/s/{token}/api/tree` and `/api/blob`. `propose` and `apply` on `/s/` are 404. `/api/commits` is not registered.
+- Capabilities are 32 cryptographically random bytes, shown once, revocable, and expiring. Logs do not include the raw secret, the operator token, or an absolute workspace path.
+- Security headers on all HTTP responses. Request body size limiting. JSON `log/slog` only.
+- Loopback is the default bind. Any other bind, including the container image, requires `CONTEXTPORT_OPERATOR_TOKEN`. Operator forms use a session cookie and a CSRF token.
+- Git runs as `rev-parse` and `status` with a cleared environment, no user-controlled arguments, and no write subcommand. There is no GitHub token setting. Apply uses a temp file and `rename` in the working tree.
 
-## Pending mitigations (next phases)
+## Still out of scope
 
-- Dashboard authentication + CSRF protections for mutations.
-- Capability generation, hashing, expiration, and revocation.
-- Policy-enforced filtering across all publication endpoints.
-- Access logging + rate limiting on publication URLs.
+- Snapshots and burn-after-read.
+- Dashboard authentication beyond a single operator token.
+- Delete and unified-diff apply.

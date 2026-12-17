@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/zloeber/contextport/internal/capability"
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/publish"
-	"github.com/zloeber/contextport/internal/secretscan"
+	"github.com/zloeber/contextport/internal/demo"
+	"github.com/zloeber/contextport/internal/filter"
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
+	"github.com/zloeber/contextport/internal/workspace"
 )
 
 type findingView struct {
@@ -21,22 +26,39 @@ type findingView struct {
 }
 
 type repoView struct {
-	ID       string
-	Label    string
-	Branch   string
-	Allow    string
-	Deny     string
-	Scanned  string
-	Findings []findingView
-	High     int
+	ID        string
+	Label     string
+	Directory string
+	Branch    string
+	Allow     string
+	Deny      string
+	Scanned   string
+	Findings  []findingView
+	High      int
 }
 
 type pubView struct {
 	ID      string
 	Label   string
 	Prefix  string
+	Scope   string
 	Expires string
 	Status  string
+}
+
+type changeFileView struct {
+	Path      string
+	Operation string
+	Diff      string
+}
+
+type changeView struct {
+	ID            string
+	Label         string
+	Status        string
+	NeedsApproval bool
+	Digest        string
+	Files         []changeFileView
 }
 
 type auditView struct {
@@ -57,8 +79,11 @@ type dashboardPage struct {
 	Error         string
 	Notice        string
 	RevealURL     string
+	RevealBearer  string
+	RevealAPI     string
 	Repos         []repoView
 	Pubs          []pubView
+	Changes       []changeView
 	Audit         []auditView
 	DefaultDeny   string
 	HasRepos      bool
@@ -133,7 +158,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	if !h.requireOperator(w, r, data, ok) {
 		return
 	}
-	if h.store == nil || h.hub == nil {
+	if h.store == nil {
 		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -143,15 +168,22 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		CSRF:         data.CSRF,
 		Demo:         h.cfg.Demo,
 		LoopbackOpen: h.openOperator(),
-		DefaultDeny:  publish.DefaultDeny,
-		RevealURL:    h.consumeReveal(w, r),
+		DefaultDeny:  filter.DefaultDeny,
+	}
+	if scope, token := h.consumeReveal(w, r); token != "" {
+		if scope == "propose" || scope == "apply" {
+			page.RevealBearer = "Authorization: Bearer " + token
+			page.RevealAPI = h.apiBase(r)
+		} else {
+			page.RevealURL = h.publicURL(r, token)
+		}
 	}
 	if flash.Level == "error" {
 		page.Error = flash.Text
 	} else {
 		page.Notice = flash.Text
 	}
-	page.GitHubStatus, page.GitHubOK = h.githubStatus(r.Context())
+	page.GitHubStatus, page.GitHubOK = h.localSourceStatus()
 	if h.tunnel != nil && h.cfg.Tunnel.Mode != config.TunnelOff {
 		st := h.tunnel.Status()
 		page.TunnelEnabled = true
@@ -161,14 +193,19 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		page.TunnelRunning = st.Running
 	}
 
-	repos, err := h.store.ListRepositories(r.Context())
+	workspaces, err := h.store.ListWorkspaces(r.Context())
 	if err != nil {
-		http.Error(w, "could not load repositories", http.StatusInternalServerError)
+		http.Error(w, "could not load workspaces", http.StatusInternalServerError)
 		return
 	}
-	pubs, err := h.store.ListPublications(r.Context())
+	caps, err := h.store.ListCapabilities(r.Context())
 	if err != nil {
 		http.Error(w, "could not load publications", http.StatusInternalServerError)
+		return
+	}
+	changes, err := h.store.ListChangesets(r.Context())
+	if err != nil {
+		http.Error(w, "could not load change sets", http.StatusInternalServerError)
 		return
 	}
 	events, err := h.store.ListAudit(r.Context(), 8)
@@ -177,11 +214,37 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	for _, repo := range repos {
-		page.Repos = append(page.Repos, toRepoView(repo))
+	names := map[string]string{}
+	byID := map[string]store.Workspace{}
+	for _, ws := range workspaces {
+		page.Repos = append(page.Repos, toRepoView(r, ws))
+		names[ws.ID] = ws.Name
+		byID[ws.ID] = ws
 	}
-	for _, pub := range pubs {
-		page.Pubs = append(page.Pubs, toPubView(pub, now))
+	for _, grant := range caps {
+		page.Pubs = append(page.Pubs, toPubView(grant, names[grant.WorkspaceID], now))
+	}
+	for _, cs := range changes {
+		label, ok := names[cs.WorkspaceID]
+		if !ok {
+			continue
+		}
+		view := changeView{
+			ID:     cs.ID,
+			Label:  label,
+			Status: cs.Status,
+		}
+		if cs.ApprovedAt == nil && cs.AppliedAt == nil && cs.Status != "applied" {
+			if ws, ok := byID[cs.WorkspaceID]; ok {
+				files, digest, ok := h.changeFiles(r, ws, cs.ID)
+				if ok {
+					view.Files = files
+					view.Digest = digest
+					view.NeedsApproval = true
+				}
+			}
+		}
+		page.Changes = append(page.Changes, view)
 	}
 	for _, event := range events {
 		page.Audit = append(page.Audit, auditView{
@@ -196,34 +259,125 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "dashboard", page)
 }
 
-func (h *handler) createRepo(w http.ResponseWriter, r *http.Request) {
+func (h *handler) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	repo, err := h.hub.AddRepository(r.Context(), r.FormValue("repository"), r.FormValue("branch"), r.FormValue("allow"), r.FormValue("deny"))
-	if err != nil {
+	allow := r.FormValue("allow")
+	deny := r.FormValue("deny")
+	if _, err := filter.NewPolicy(allow, deny); err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	h.redirect(w, r, "notice", "Added "+repo.Owner+"/"+repo.Name+".")
+	root, name, removeOnErr, err := h.chooseWorkspaceRoot(r)
+	if err != nil {
+		h.redirect(w, r, "error", workspaceRootMessage(err))
+		return
+	}
+	ws, created, err := reuseOrCreateWorkspace(r.Context(), h.store, name, root, h.cfg.HonorGitignore, h.cfg.MaxFileBytes, allow, deny)
+	if err != nil {
+		if removeOnErr {
+			_ = os.RemoveAll(root)
+		}
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	if created {
+		h.redirect(w, r, "notice", "Added "+ws.Name+".")
+		return
+	}
+	h.redirect(w, r, "notice", "That directory is already registered.")
+}
+
+// chooseWorkspaceRoot resolves the operator's directory. An empty value in demo
+// mode materializes the handbook. The returned error text does not include the path.
+func (h *handler) chooseWorkspaceRoot(r *http.Request) (root, name string, removeOnErr bool, err error) {
+	raw := strings.TrimSpace(r.FormValue("directory"))
+	if raw == "" {
+		if !h.cfg.Demo {
+			return "", "", false, errDirectoryRequired
+		}
+		dir, matErr := demo.Materialize(r.Context())
+		if matErr != nil {
+			return "", "", false, matErr
+		}
+		if err := workspace.DataOutside(dir, h.cfg.Storage.DataDir, h.cfg.Storage.DatabasePath); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", "", false, err
+		}
+		return dir, demo.Name, true, nil
+	}
+	cleaned := filepath.Clean(raw)
+	abs, absErr := filepath.Abs(cleaned)
+	if absErr != nil || cleaned == "" {
+		return "", "", false, errDirectoryRequired
+	}
+	info, statErr := os.Stat(abs)
+	if statErr != nil || !info.IsDir() {
+		return "", "", false, errNotDirectory
+	}
+	if _, inspectErr := workspace.Inspect(r.Context(), abs); inspectErr != nil {
+		return "", "", false, errNotWorkTree
+	}
+	if err := workspace.DataOutside(abs, h.cfg.Storage.DataDir, h.cfg.Storage.DatabasePath); err != nil {
+		return "", "", false, err
+	}
+	return abs, filepath.Base(abs), false, nil
+}
+
+var (
+	errDirectoryRequired = errors.New("choose a directory on this machine")
+	errNotDirectory      = errors.New("that path is not a directory")
+	errNotWorkTree       = errors.New("that directory is not a git working tree")
+)
+
+func workspaceRootMessage(err error) string {
+	switch {
+	case errors.Is(err, errDirectoryRequired):
+		return "Choose a directory on this machine."
+	case errors.Is(err, errNotDirectory):
+		return "That path is not a directory."
+	case errors.Is(err, errNotWorkTree):
+		return "That directory is not a git working tree."
+	case errors.Is(err, workspace.ErrDataInside):
+		return workspace.ErrDataInside.Error()
+	default:
+		return cleanError(err)
+	}
+}
+
+// reuseOrCreateWorkspace returns the existing row when root_path matches.
+// A second submit of the same directory does not insert another row.
+func reuseOrCreateWorkspace(ctx context.Context, st *store.Store, name, root string, honorGitignore bool, maxFileBytes int64, allow, deny string) (store.Workspace, bool, error) {
+	existing, err := st.FindWorkspaceByRoot(ctx, root)
+	if err == nil {
+		return existing, false, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return store.Workspace{}, false, err
+	}
+	ws, err := st.CreateWorkspace(ctx, name, root, honorGitignore, maxFileBytes, allow, deny)
+	if err != nil {
+		return store.Workspace{}, false, err
+	}
+	return ws, true, nil
 }
 
 func (h *handler) scanRepo(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	findings, err := h.hub.Scan(r.Context(), r.PathValue("id"))
+	ws, err := h.store.GetWorkspace(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	high := 0
-	for _, finding := range findings {
-		if finding.Severity == secretscan.SeverityHigh {
-			high++
-		}
+	high, err := highRiskVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
 	}
-	if high > 0 {
+	if high {
 		h.redirect(w, r, "error", "Scan found high-risk files. Adjust the deny rules before creating a link.")
 		return
 	}
@@ -234,47 +388,82 @@ func (h *handler) deleteRepo(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	if err := h.store.DeleteRepository(r.Context(), r.PathValue("id")); err != nil {
+	if err := h.store.DeleteWorkspace(r.Context(), r.PathValue("id")); err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	h.redirect(w, r, "notice", "Repository removed.")
+	h.redirect(w, r, "notice", "Workspace removed.")
 }
 
 func (h *handler) createPublication(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	ttl, err := time.ParseDuration(r.FormValue("ttl"))
-	if err != nil || !allowedTTL(ttl) {
+	scope := strings.TrimSpace(r.FormValue("scope"))
+	if scope == "" {
+		scope = "read"
+	}
+	if !capabilityScope(scope) {
+		h.redirect(w, r, "error", "Choose a scope of read, propose, or apply.")
+		return
+	}
+	rawTTL := strings.TrimSpace(r.FormValue("ttl"))
+	if scope == "apply" && rawTTL == "" {
+		rawTTL = "1h"
+	}
+	ttl, err := time.ParseDuration(rawTTL)
+	if scope == "apply" {
+		if err != nil || !allowedApplyTTL(ttl) {
+			h.redirect(w, r, "error", "An apply link lasts 1 hour, 8 hours, or 24 hours.")
+			return
+		}
+	} else if err != nil || !allowedTTL(ttl) {
 		h.redirect(w, r, "error", "Choose a lifetime of 1 hour, 8 hours, 24 hours, or 7 days.")
 		return
 	}
-	repoID := r.FormValue("repository_id")
+	repoID := r.FormValue("workspace_id")
 	if !h.links.begin(repoID) {
 		h.redirect(w, r, "error", linkBusyMessage)
 		return
 	}
 	defer h.links.end(repoID)
-	raw, _, err := h.hub.Publish(r.Context(), repoID, ttl)
-	var blocked *publish.SecretBlockError
-	if errors.As(err, &blocked) {
-		h.redirect(w, r, "error", "Publication blocked. The scan found high-risk files in the visible tree.")
-		return
-	}
+	ws, err := h.store.GetWorkspace(r.Context(), repoID)
 	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	h.setReveal(w, r, raw)
-	h.redirect(w, r, "notice", "Link created. Copy it now. It will not be shown again.")
+	high, err := highRiskVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	if high {
+		h.redirect(w, r, "error", "Publication blocked. The scan found high-risk files in the visible tree.")
+		return
+	}
+	raw, hash, prefix, err := capability.NewToken()
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	now := time.Now()
+	if _, err := h.store.CreateCapability(r.Context(), ws.ID, hash, prefix, scope, now.Add(ttl), now); err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.setReveal(w, r, scope, raw)
+	if scope == "read" {
+		h.redirect(w, r, "notice", "Link created. Copy it now. It will not be shown again.")
+		return
+	}
+	h.redirect(w, r, "notice", "Credential created. Copy it now. It will not be shown again.")
 }
 
 func (h *handler) revoke(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	if err := h.store.RevokePublication(r.Context(), r.PathValue("id"), time.Now()); err != nil {
+	if err := h.store.RevokeCapability(r.Context(), r.PathValue("id"), time.Now()); err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
@@ -295,6 +484,23 @@ func (h *handler) tunnelStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.redirect(w, r, "notice", "Tunnel started.")
+}
+
+func (h *handler) changesetApprove(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.guardPost(w, r); !ok {
+		return
+	}
+	if h.store == nil {
+		http.Error(w, "store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	cs, err := h.store.ApproveChangeset(r.Context(), r.PathValue("id"), r.FormValue("digest"), time.Now())
+	if err != nil {
+		h.redirect(w, r, "error", cleanError(err))
+		return
+	}
+	h.recordAudit(r, cs.WorkspaceID, cs.CapabilityID, "approve", "")
+	h.redirect(w, r, "notice", "Change set approved.")
 }
 
 func (h *handler) tunnelStop(w http.ResponseWriter, r *http.Request) {
@@ -325,19 +531,11 @@ func (h *handler) guardPost(w http.ResponseWriter, r *http.Request) (data sessio
 	return data, true
 }
 
-func (h *handler) githubStatus(ctx context.Context) (string, bool) {
+func (h *handler) localSourceStatus() (string, bool) {
 	if h.cfg.Demo {
 		return "Demo handbook", true
 	}
-	if h.cfg.GitHubToken == "" {
-		return "GitHub token not set", false
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	if err := h.hub.Ping(pingCtx); err != nil {
-		return cleanError(err), false
-	}
-	return "GitHub connected", true
+	return "Local workspace", true
 }
 
 func (h *handler) render(w http.ResponseWriter, name string, data any) {
@@ -353,40 +551,70 @@ func (h *handler) renderStatus(w http.ResponseWriter, status int, name string, d
 	}
 }
 
-func toRepoView(repo store.Repository) repoView {
-	view := repoView{
-		ID:     repo.ID,
-		Label:  repo.Owner + "/" + repo.Name,
-		Branch: repo.Branch,
-		Allow:  repo.Allow,
-		Deny:   repo.Deny,
+func (h *handler) changeFiles(r *http.Request, ws store.Workspace, id string) ([]changeFileView, string, bool) {
+	records, err := h.store.ListChangesetFiles(r.Context(), id)
+	if err != nil || len(records) == 0 {
+		return nil, "", false
 	}
-	if repo.ScannedAt != nil {
-		view.Scanned = repo.ScannedAt.Format("02 Jan 15:04 UTC")
+	preview, err := h.stager().ApprovalPreview(r.Context(), ws, id)
+	if err != nil || len(preview) == 0 {
+		return nil, "", false
 	}
-	for _, finding := range repo.Findings {
-		severity := "medium"
-		if finding.Severity == secretscan.SeverityHigh {
-			severity = "high"
-			view.High++
+	byPath := make(map[string]store.ChangesetFile, len(records))
+	for _, record := range records {
+		byPath[record.Path] = record
+	}
+	out := make([]changeFileView, 0, len(preview))
+	shown := make([]store.ChangesetFile, 0, len(preview))
+	for _, file := range preview {
+		if filepath.IsAbs(file.Path) {
+			continue
 		}
-		view.Findings = append(view.Findings, findingView{
-			Severity: severity,
-			Path:     finding.Path,
-			Rule:     finding.Rule,
-			Kind:     string(finding.Type),
-		})
+		record, ok := byPath[file.Path]
+		if !ok {
+			continue
+		}
+		out = append(out, changeFileView{Path: file.Path, Operation: file.Operation, Diff: file.Diff})
+		shown = append(shown, record)
 	}
-	return view
+	if len(out) == 0 || len(shown) != len(records) {
+		return nil, "", false
+	}
+	return out, store.DigestFiles(shown), true
 }
 
-func toPubView(pub store.Publication, now time.Time) pubView {
+func toRepoView(r *http.Request, ws store.Workspace) repoView {
+	branch := ""
+	if meta, err := workspace.Inspect(r.Context(), ws.RootPath); err == nil {
+		branch = meta.Branch
+	}
+	return repoView{
+		ID:        ws.ID,
+		Label:     ws.Name,
+		Directory: ws.RootPath,
+		Branch:    branch,
+		Allow:     ws.Allow,
+		Deny:      ws.Deny,
+	}
+}
+
+func toPubView(grant store.Capability, label string, now time.Time) pubView {
 	return pubView{
-		ID:      pub.ID,
-		Label:   pub.Owner + "/" + pub.Name,
-		Prefix:  pub.TokenPrefix,
-		Expires: pub.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
-		Status:  pub.Status(now),
+		ID:      grant.ID,
+		Label:   label,
+		Prefix:  grant.TokenPrefix,
+		Scope:   grant.Scope,
+		Expires: grant.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
+		Status:  grant.Status(now),
+	}
+}
+
+func capabilityScope(scope string) bool {
+	switch scope {
+	case "read", "propose", "apply":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -399,14 +627,23 @@ func allowedTTL(ttl time.Duration) bool {
 	}
 }
 
+func allowedApplyTTL(ttl time.Duration) bool {
+	switch ttl {
+	case time.Hour, 8 * time.Hour, 24 * time.Hour:
+		return true
+	default:
+		return false
+	}
+}
+
 func cleanError(err error) string {
 	if err == nil {
 		return ""
 	}
 	if errors.Is(err, store.ErrConflict) {
-		return "That repository and branch is already registered."
+		return "That record already exists."
 	}
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, publish.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		return "That record was not found."
 	}
 	text := err.Error()

@@ -28,7 +28,6 @@
         <ul>
           <li><code>GET {{.TreeURL}}</code> returns <code>{"entries":[{"path","type","size"}]}</code>. <code>type</code> is <code>blob</code> or <code>tree</code>.</li>
           <li><code>GET {{.BlobURL}}?path=</code> returns one file. Skip a response with <code>binary</code> or <code>too_large</code> set. <code>content</code> is omitted for those.</li>
-          <li><code>GET {{.CommitsURL}}</code> returns <code>{"commits":[{"sha","message","author","date"}]}</code>. Use it only when the question is about history.</li>
         </ul>
       </section>
       {{if not .TreeError}}

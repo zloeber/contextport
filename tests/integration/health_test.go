@@ -3,15 +3,13 @@ package integration
 import (
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/zloeber/contextport/internal/config"
-	"github.com/zloeber/contextport/internal/github"
-	"github.com/zloeber/contextport/internal/publish"
-	"github.com/zloeber/contextport/internal/secretscan"
 	"github.com/zloeber/contextport/internal/server"
 	"github.com/zloeber/contextport/internal/session"
 	"github.com/zloeber/contextport/internal/store"
@@ -23,15 +21,20 @@ func TestLivenessAndReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
 	cfg := config.Default()
 	cfg.Demo = true
-	hub := publish.New(st, github.NewDemo(), secretscan.New(secretscan.Options{ScanContent: true}), true)
+	cfg.Server.ListenAddr = ln.Addr().String()
 	handler := server.NewHandler(cfg, slog.Default(), "test", server.Dependencies{
 		Store:    st,
-		Hub:      hub,
 		Sessions: session.New([]byte("0123456789abcdef0123456789abcdef")),
 	})
-	ts := httptest.NewServer(handler)
+	ts := httptest.NewUnstartedServer(handler)
+	ts.Listener = ln
+	ts.Start()
 	defer ts.Close()
 
 	for _, endpoint := range []string{"/healthz", "/readyz"} {

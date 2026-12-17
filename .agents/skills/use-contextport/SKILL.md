@@ -1,29 +1,52 @@
 ---
 name: use-contextport
 description: >-
-  Reads a ContextPort publication URL as short-lived, read-only context from a
-  private git repository. Use when the user shares a /s/ link, a contextport
-  guest URL, or asks to pull that published context into ChatGPT, Claude, or
-  another chat.
+  Reads a ContextPort publication as short-lived context from a local Git
+  working tree. Use when the user shares a /s/ link, a contextport guest URL,
+  or a bearer capability and asks to pull that published context into ChatGPT,
+  Claude, or another chat.
 ---
 
 # Use a ContextPort publication
 
-The user wanted select remote context of complex private git projects brought into chats with online AI providers via a simple URL for a short period of time. A publication URL is that URL. It is not a GitHub credential.
+The user wanted select context from a local Git working tree brought into chats with online AI providers. A capability is the secret for that access. It is not a Git credential, and there is no GitHub token to ask for.
+
+```mermaid
+sequenceDiagram
+    participant Operator
+    participant ContextPort
+    participant Workspace as Local Git working tree
+    participant Agent as Remote agent
+
+    Operator->>ContextPort: Point at a local Git working tree
+    ContextPort->>Workspace: Read the working tree
+    ContextPort->>ContextPort: Filter paths and scan
+    Operator->>ContextPort: Mint a bearer capability
+    ContextPort-->>Operator: Show the raw secret once
+    Agent->>ContextPort: Authorization Bearer on /api/v1
+    ContextPort->>Workspace: Read permitted files
+    ContextPort-->>Agent: Filtered files only
+    Note over ContextPort,Agent: Expiry or revoke makes the same capability fail
+```
 
 ## Fetch
 
-1. Keep the capability inside the URL. Do not commit it, write it into the repository, or repeat it in logs.
-2. Normalize the base to `https://host/s/{capability}`. Drop a trailing slash and drop anything from `/api` onward. The HTML at `{base}/` is a reading guide with these same three calls and a map of the tree. `{base}/browse` is the file browser for a person. Read the repository with the three API calls.
-3. `GET {base}/api/tree`. Response: `{"entries":[{"path","type","size"}]}`. `type` is `blob` or `tree`.
-4. `GET {base}/api/blob?path={url-encoded path}`. Response: `path`, `size`, `binary`, `too_large`, and `content` when the file is text under the display cap.
-5. `GET {base}/api/commits` only when history matters. Response: `{"commits":[{"sha","message","author","date"}]}`.
+1. Keep the capability secret. Do not commit it, write it into the repository, or repeat it in logs.
+2. Call `/api/v1` with `Authorization: Bearer` and the raw capability. The base is `https://host/api/v1`. Do not put the capability in the URL.
+3. `GET /api/v1/tree`. Response: `{"entries":[{"path","type","size","sha256"}]}`. `type` is `file` or `dir`.
+4. `GET /api/v1/blob?path={url-encoded path}`. Response: `path`, `size`, `sha256`, and `content` when the file is text the policy allows.
+5. `GET /api/v1/workspace` describes the workspace name, branch, head, and policy. `GET /api/v1/search` and `GET /api/v1/status` are available on the same bearer.
+6. `propose` and `apply` use the same bearer for change sets: `POST /api/v1/changesets`, `PUT /api/v1/changesets/{id}/files`, `POST /api/v1/changesets/{id}/validate`, `GET /api/v1/changesets/{id}/diff`, and `POST /api/v1/changesets/{id}/apply`.
 
-A missing, expired, or revoked capability is HTTP 404. Stop. Do not ask for a GitHub token and do not retry against `api.github.com`. A 404 on `/api/blob` with a working tree means that path was filtered or is not in the tree.
+A missing, expired, or revoked capability is HTTP 404. A change set that belongs to another workspace is HTTP 404. Stop. Do not ask for a GitHub token, do not retry against `api.github.com`, and do not ask for Git credentials. A 404 on `/api/v1/blob` with a working capability means that path was filtered or is not in this workspace.
+
+The HTML browser still uses `/s/{token}/api/tree` and `/api/blob`. Only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is gone. Use the bearer `/api/v1` routes instead.
 
 ## Read
 
-- List the tree, then fetch the files the user named. Skip entries with `binary` or `too_large` set; `content` is omitted for those.
+- List the tree, then fetch the files the user named.
 - The server already applied path rules. Do not try to read `.env`, keys, or other paths that are absent.
-- The view is the live filtered branch, not a snapshot. Say which path each excerpt came from.
-- The link keeps working until it expires or the operator revokes it. It is not burn-after-read.
+- The view is the live local working tree, not a snapshot. Say which path each excerpt came from.
+- The capability keeps working until it expires or the operator revokes it. It is not burn-after-read.
+- The default scope is `read`. `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. `apply` defaults to 1 hour and maxes at 24 hours.
+- The request body limit is 4 MiB (`CONTEXTPORT_MAX_REQUEST_BYTES` / `MaxRequestBytes`). The remote agent never receives Git credentials or a Git write command.

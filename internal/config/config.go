@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,15 +28,18 @@ type TunnelConfig struct {
 }
 
 type Config struct {
-	AppName       string
-	Server        ServerConfig
-	Storage       StorageConfig
-	Log           LogConfig
-	Tunnel        TunnelConfig
-	GitHubToken   string
-	OperatorToken string
-	Demo          bool
-	ScanContent   bool
+	AppName                string
+	Server                 ServerConfig
+	Storage                StorageConfig
+	Log                    LogConfig
+	Tunnel                 TunnelConfig
+	Workspace              string
+	MaxFileBytes           int64
+	HonorGitignore         bool
+	OperatorToken          string
+	Demo                   bool
+	ScanContent            bool
+	AllowVCSMetadataWrites bool
 }
 
 type ServerConfig struct {
@@ -65,7 +69,7 @@ func Default() Config {
 			WriteTimeout:    30 * time.Second,
 			IdleTimeout:     60 * time.Second,
 			ShutdownTimeout: 10 * time.Second,
-			MaxRequestBytes: 1 << 20,
+			MaxRequestBytes: 4 << 20,
 		},
 		Storage: StorageConfig{
 			DataDir:      "./data",
@@ -76,7 +80,9 @@ func Default() Config {
 			Mode:       TunnelOff,
 			ListenAddr: "127.0.0.1:8081",
 		},
-		ScanContent: true,
+		ScanContent:    true,
+		MaxFileBytes:   1048576,
+		HonorGitignore: true,
 	}
 }
 
@@ -88,9 +94,15 @@ func Load() (Config, error) {
 	cfg := Default()
 
 	cfg.Server.ListenAddr = getEnv("CONTEXTPORT_LISTEN_ADDR", cfg.Server.ListenAddr)
-	cfg.Storage.DataDir = getEnv("CONTEXTPORT_DATA_DIR", cfg.Storage.DataDir)
-	cfg.Storage.DatabasePath = getEnv("CONTEXTPORT_DATABASE_PATH", cfg.Storage.DatabasePath)
-	cfg.GitHubToken = githubToken()
+	if dataDir, ok := os.LookupEnv("CONTEXTPORT_DATA_DIR"); ok {
+		cfg.Storage.DataDir = dataDir
+	}
+	if dbPath, ok := os.LookupEnv("CONTEXTPORT_DATABASE_PATH"); ok {
+		cfg.Storage.DatabasePath = dbPath
+	} else if _, ok := os.LookupEnv("CONTEXTPORT_DATA_DIR"); ok {
+		cfg.Storage.DatabasePath = filepath.Join(cfg.Storage.DataDir, "contextport.db")
+	}
+	cfg.Workspace = getEnv("CONTEXTPORT_WORKSPACE", cfg.Workspace)
 	cfg.OperatorToken = getEnv("CONTEXTPORT_OPERATOR_TOKEN", "")
 	cfg.Tunnel.Mode = TunnelMode(strings.ToLower(strings.TrimSpace(getEnv("CONTEXTPORT_TUNNEL", string(cfg.Tunnel.Mode)))))
 	cfg.Tunnel.Token = getEnv("CONTEXTPORT_TUNNEL_TOKEN", "")
@@ -112,6 +124,13 @@ func Load() (Config, error) {
 		}
 		cfg.Server.MaxRequestBytes = n
 	}
+	if v := getEnv("CONTEXTPORT_MAX_FILE_BYTES", ""); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse CONTEXTPORT_MAX_FILE_BYTES: %w", err)
+		}
+		cfg.MaxFileBytes = n
+	}
 	if v := getEnv("CONTEXTPORT_DEMO", ""); v != "" {
 		parsed, err := parseBool(v)
 		if err != nil {
@@ -126,11 +145,35 @@ func Load() (Config, error) {
 		}
 		cfg.ScanContent = parsed
 	}
+	if v := getEnv("CONTEXTPORT_ALLOW_VCS_METADATA_WRITES", ""); v != "" {
+		parsed, err := parseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse CONTEXTPORT_ALLOW_VCS_METADATA_WRITES: %w", err)
+		}
+		cfg.AllowVCSMetadataWrites = parsed
+	}
+	if v := getEnv("CONTEXTPORT_HONOR_GITIGNORE", ""); v != "" {
+		parsed, err := parseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse CONTEXTPORT_HONOR_GITIGNORE: %w", err)
+		}
+		cfg.HonorGitignore = parsed
+	}
 
 	return cfg, cfg.Validate()
 }
 
-func (c Config) Validate() error {
+func (c *Config) Validate() error {
+	if c.Workspace != "" {
+		abs, err := filepath.Abs(c.Workspace)
+		if err != nil {
+			return err
+		}
+		c.Workspace = abs
+	}
+	if c.MaxFileBytes <= 0 {
+		return fmt.Errorf("CONTEXTPORT_MAX_FILE_BYTES must be positive")
+	}
 	if c.Server.ListenAddr == "" {
 		return fmt.Errorf("server.listen_addr cannot be empty")
 	}
@@ -224,14 +267,6 @@ func parseBool(value string) (bool, error) {
 	default:
 		return false, fmt.Errorf("invalid boolean %q", value)
 	}
-}
-
-// githubToken uses GITHUB_TOKEN unless CONTEXTPORT_GITHUB_TOKEN is set.
-func githubToken() string {
-	if token := strings.TrimSpace(getEnv("CONTEXTPORT_GITHUB_TOKEN", "")); token != "" {
-		return token
-	}
-	return strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 }
 
 func getEnv(key, fallback string) string {

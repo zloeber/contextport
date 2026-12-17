@@ -2,14 +2,14 @@
 name: operate-contextport
 description: >-
   Installs the ContextPort release binary and runs it so the user can publish
-  selected files from a private git repository as a short-lived URL. Use when
-  the user asks to install ContextPort, start the gateway, or create a
+  selected files from a local Git directory as a short-lived capability. Use
+  when the user asks to install ContextPort, start the gateway, or create a
   publication link for an online AI chat.
 ---
 
 # Install and run ContextPort
 
-The user wanted select remote context of complex private git projects brought into chats with online AI providers via a simple URL for a short period of time. ContextPort is the local gateway that mints that URL. The GitHub token stays on this machine.
+The user wanted select context from a local Git working tree brought into chats with online AI providers. ContextPort is the local gateway that mints that capability. The files stay on this machine. GitHub is not a content source.
 
 ## Install
 
@@ -17,13 +17,35 @@ The user wanted select remote context of complex private git projects brought in
 curl -fsSL https://raw.githubusercontent.com/zloeber/contextport/main/install.sh | sh
 ```
 
-That downloads `contextport-{linux|darwin}-{amd64|arm64}` from the latest GitHub release, checks `SHA256SUMS`, and installs `contextport` to `/usr/local/bin` or `~/.local/bin`. Override the directory with `CONTEXTPORT_INSTALL_DIR`.
+That downloads `contextport-{linux|darwin}-{amd64|arm64}` from the latest GitHub release, checks `SHA256SUMS`, and installs `contextport` to `/usr/local/bin` or `~/.local/bin`. Override the directory with `CONTEXTPORT_INSTALL_DIR`. GitHub Actions, release binaries, and GitHub Pages distribute the binary. They do not supply repository content.
 
 ## Run
 
-1. For a private repository, set `GITHUB_TOKEN` to a token that can read that repo. `CONTEXTPORT_GITHUB_TOKEN` overrides it. Never put the token in the guest URL or in a chat.
-2. `contextport` listens on `127.0.0.1:8080` by default. An online AI cannot open loopback. To hand the URL to ChatGPT or Claude, bind a reachable address and set `CONTEXTPORT_OPERATOR_TOKEN`.
-3. Open `/`, register `owner/name` and a branch, then create a link for 1h, 8h, 24h, or 7 days. Copy the URL when it is shown. It is not shown again. Revoke it from the dashboard when the chat is done.
-4. `CONTEXTPORT_DEMO=1 contextport` serves the built-in handbook and needs no GitHub token. Use that only to learn the guest API.
+1. Point ContextPort at a local Git directory with `CONTEXTPORT_WORKSPACE=/absolute/path/to/repo`. There is no GitHub token setting. The process reads that working tree. It does not call GitHub.
+2. `contextport` listens on `127.0.0.1:8080` by default. An online AI cannot open loopback. To hand a capability to ChatGPT or Claude, bind a reachable address and set `CONTEXTPORT_OPERATOR_TOKEN`.
+3. Open `/`, confirm the directory is registered, then mint a capability. The default scope is `read`. `read` and `propose` last 1 hour, 8 hours, 24 hours, or 7 days. `apply` defaults to 1 hour and maxes at 24 hours. Copy the capability when it is shown. It is not shown again. Revoke it from the dashboard when the chat is done.
+4. `CONTEXTPORT_DEMO=1 contextport` creates a temporary Git working tree with the built-in handbook, commits those files, and registers that directory. Use that only to learn the guest API.
 
-Give the guest URL to the chat that should read the files. That URL opens a reading guide. The file browser is at the same URL plus `/browse`. That chat uses the `use-contextport` skill. It calls `GET /s/{capability}/api/tree` and `GET /s/{capability}/api/blob?path=`.
+```mermaid
+sequenceDiagram
+    participant Operator
+    participant ContextPort
+    participant Workspace as Local Git working tree
+    participant Agent as Remote agent
+
+    Operator->>ContextPort: Point at a local Git working tree
+    ContextPort->>Workspace: Read the working tree
+    ContextPort->>ContextPort: Filter paths and scan
+    Operator->>ContextPort: Mint a bearer capability
+    ContextPort-->>Operator: Show the raw secret once
+    Agent->>ContextPort: Authorization Bearer on /api/v1
+    ContextPort->>Workspace: Read permitted files
+    ContextPort-->>Agent: Filtered files only
+    Note over ContextPort,Agent: Expiry or revoke makes the same capability fail
+```
+
+Give the remote agent an `Authorization: Bearer` token for `/api/v1`. That API is how the agent reads, opens a change set, validates, diffs, and applies. The HTML browser still uses `/s/{token}/api/tree` and `/api/blob`, and only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is gone.
+
+`propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. The request body limit is 4 MiB (`CONTEXTPORT_MAX_REQUEST_BYTES` / `MaxRequestBytes`). The remote agent never receives Git credentials or a Git write command.
+
+The chat that should read the files uses the `use-contextport` skill.

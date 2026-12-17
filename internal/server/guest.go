@@ -4,11 +4,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
-	"github.com/zloeber/contextport/internal/publish"
+	"github.com/zloeber/contextport/internal/capability"
+	"github.com/zloeber/contextport/internal/filter"
+	"github.com/zloeber/contextport/internal/policy"
 	"github.com/zloeber/contextport/internal/store"
+	"github.com/zloeber/contextport/internal/workspace"
 )
 
 type guestPage struct {
@@ -32,13 +34,6 @@ type blobResponse struct {
 	Content  string `json:"content,omitempty"`
 }
 
-type commitResponse struct {
-	SHA     string `json:"sha"`
-	Message string `json:"message"`
-	Author  string `json:"author"`
-	Date    string `json:"date"`
-}
-
 func (h *handler) guestRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/s/"+r.PathValue("token")+"/", http.StatusSeeOther)
 }
@@ -50,7 +45,6 @@ type guidePage struct {
 	Intro      string
 	TreeURL    string
 	BlobURL    string
-	CommitsURL string
 	BrowseURL  string
 	Start      []string
 	StartHrefs []string
@@ -61,81 +55,98 @@ type guidePage struct {
 }
 
 func (h *handler) guestGuide(w http.ResponseWriter, r *http.Request) {
-	pub, repo, ok := h.resolveGuest(w, r)
+	grant, ws, ok := h.resolveGuest(w, r)
 	if !ok {
 		return
 	}
 	token := r.PathValue("token")
 	origin := requestOrigin(r)
 	base := origin + "/s/" + token
-	expires := pub.ExpiresAt.Format("02 Jan 2006 15:04 UTC")
+	expires := grant.ExpiresAt.Format("02 Jan 2006 15:04 UTC")
+	branch := workspaceBranch(r, ws)
 	page := guidePage{
-		Repo:       repo.Owner + "/" + repo.Name,
-		Branch:     repo.Branch,
-		Expires:    expires,
-		Intro:      "This is a filtered, read-only view of " + repo.Owner + "/" + repo.Name + " on " + repo.Branch + " until " + expires + ". The secret is this URL. A 404 means the link is expired, revoked, or the path was filtered. Do not ask for a GitHub token.",
-		TreeURL:    base + "/api/tree",
-		BlobURL:    base + "/api/blob",
-		CommitsURL: base + "/api/commits",
-		BrowseURL:  base + "/browse",
+		Repo:      ws.Name,
+		Branch:    branch,
+		Expires:   expires,
+		Intro:     "This is a filtered, read-only view of " + ws.Name + " on " + branch + " until " + expires + ". The secret is this URL. A 404 means the link is expired, revoked, or the path was filtered. Do not ask for a GitHub token.",
+		TreeURL:   base + "/api/tree",
+		BlobURL:   base + "/api/blob",
+		BrowseURL: base + "/browse",
 	}
-	tree, err := h.hub.VisibleTree(r.Context(), repo)
+	reader, err := openWorkspaceReader(ws)
 	if err != nil {
 		page.TreeError = true
 		h.renderStatus(w, http.StatusBadGateway, "guide", page)
 		return
 	}
-	paths := orientationPaths(tree.Tree)
+	entries, err := reader.Tree(r.Context())
+	if err != nil {
+		page.TreeError = true
+		h.renderStatus(w, http.StatusBadGateway, "guide", page)
+		return
+	}
+	guideEntries := guideEntriesFrom(entries)
+	paths := orientationPaths(guideEntries)
 	page.Start = paths
 	page.StartHrefs = make([]string, len(paths))
 	for i, item := range paths {
 		page.StartHrefs[i] = page.BlobURL + "?path=" + url.QueryEscape(item)
 	}
-	page.Map, page.MapRest = guideMap(tree.Tree)
-	page.MapEmpty = len(tree.Tree) == 0
-	h.hub.Record(r.Context(), pub.ID, "guide", "", r.RemoteAddr)
+	page.Map, page.MapRest = guideMap(guideEntries)
+	page.MapEmpty = len(guideEntries) == 0
+	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "guide", "", r.RemoteAddr, time.Now())
 	h.render(w, "guide", page)
 }
 
 func (h *handler) guestPage(w http.ResponseWriter, r *http.Request) {
-	pub, repo, ok := h.resolveGuest(w, r)
+	grant, ws, ok := h.resolveGuest(w, r)
 	if !ok {
 		return
 	}
 	h.render(w, "guest", guestPage{
-		Repo:    repo.Owner + "/" + repo.Name,
-		Branch:  repo.Branch,
-		Expires: pub.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
+		Repo:    ws.Name,
+		Branch:  workspaceBranch(r, ws),
+		Expires: grant.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
 		API:     "/s/" + r.PathValue("token") + "/api",
 	})
 }
 
 func (h *handler) guestTree(w http.ResponseWriter, r *http.Request) {
-	pub, repo, ok := h.resolveGuest(w, r)
+	grant, ws, ok := h.resolveGuest(w, r)
 	if !ok {
 		return
 	}
-	tree, err := h.hub.VisibleTree(r.Context(), repo)
+	reader, err := openWorkspaceReader(ws)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "repository could not be read"})
 		return
 	}
-	items := make([]treeItem, 0, len(tree.Tree))
-	for _, entry := range tree.Tree {
-		items = append(items, treeItem{Path: entry.Path, Type: entry.Type, Size: entry.Size})
+	entries, err := reader.Tree(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "repository could not be read"})
+		return
 	}
-	h.hub.Record(r.Context(), pub.ID, "tree", "", r.RemoteAddr)
+	items := make([]treeItem, 0, len(entries))
+	for _, entry := range entries {
+		items = append(items, treeItem{Path: entry.Path, Type: guestEntryType(entry.Type), Size: int(entry.Size)})
+	}
+	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "tree", "", r.RemoteAddr, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{"entries": items})
 }
 
 func (h *handler) guestBlob(w http.ResponseWriter, r *http.Request) {
-	pub, repo, ok := h.resolveGuest(w, r)
+	grant, ws, ok := h.resolveGuest(w, r)
 	if !ok {
 		return
 	}
+	reader, err := openWorkspaceReader(ws)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "file could not be read"})
+		return
+	}
 	filePath := r.URL.Query().Get("path")
-	file, err := h.hub.ReadFile(r.Context(), repo, filePath)
-	if errors.Is(err, publish.ErrNotFound) {
+	file, err := reader.Blob(r.Context(), filePath)
+	if errors.Is(err, workspace.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found"})
 		return
 	}
@@ -143,60 +154,67 @@ func (h *handler) guestBlob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "file could not be read"})
 		return
 	}
-	h.hub.Record(r.Context(), pub.ID, "view", file.Path, r.RemoteAddr)
+	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "view", file.Path, r.RemoteAddr, time.Now())
 	writeJSON(w, http.StatusOK, blobResponse{
-		Path:     file.Path,
-		Size:     file.Size,
-		Binary:   file.Binary,
-		TooLarge: file.TooLarge,
-		Content:  file.Content,
+		Path:    file.Path,
+		Size:    int(file.Size),
+		Content: file.Content,
 	})
 }
 
-func (h *handler) guestCommits(w http.ResponseWriter, r *http.Request) {
-	pub, repo, ok := h.resolveGuest(w, r)
-	if !ok {
-		return
-	}
-	commits, err := h.hub.Commits(r.Context(), repo)
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "commits could not be read"})
-		return
-	}
-	out := make([]commitResponse, 0, len(commits))
-	for _, commit := range commits {
-		message := commit.Commit.Message
-		if i := strings.IndexByte(message, '\n'); i >= 0 {
-			message = message[:i]
-		}
-		sha := commit.SHA
-		if len(sha) > 7 {
-			sha = sha[:7]
-		}
-		out = append(out, commitResponse{
-			SHA:     sha,
-			Message: message,
-			Author:  commit.Commit.Author.Name,
-			Date:    commit.Commit.Author.Date,
-		})
-	}
-	h.hub.Record(r.Context(), pub.ID, "commits", "", r.RemoteAddr)
-	writeJSON(w, http.StatusOK, map[string]any{"commits": out})
-}
-
-func (h *handler) resolveGuest(w http.ResponseWriter, r *http.Request) (store.Publication, store.Repository, bool) {
-	if h.hub == nil {
+func (h *handler) resolveGuest(w http.ResponseWriter, r *http.Request) (store.Capability, store.Workspace, bool) {
+	if h.store == nil {
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
-		return store.Publication{}, store.Repository{}, false
+		return store.Capability{}, store.Workspace{}, false
 	}
-	pub, repo, err := h.hub.Resolve(r.Context(), r.PathValue("token"))
-	if err != nil {
+	grant, err := h.store.FindCapability(r.Context(), capability.HashToken(r.PathValue("token")), time.Now())
+	if err != nil || grant.Scope != "read" {
 		if !h.limit.allow(clientKey(r), 30, time.Minute) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
-			return store.Publication{}, store.Repository{}, false
+			return store.Capability{}, store.Workspace{}, false
 		}
 		http.NotFound(w, r)
-		return store.Publication{}, store.Repository{}, false
+		return store.Capability{}, store.Workspace{}, false
 	}
-	return pub, repo, true
+	ws, err := h.store.GetWorkspace(r.Context(), grant.WorkspaceID)
+	if err != nil {
+		http.NotFound(w, r)
+		return store.Capability{}, store.Workspace{}, false
+	}
+	return grant, ws, true
+}
+
+func openWorkspaceReader(ws store.Workspace) (*workspace.Reader, error) {
+	operator, err := filter.NewPolicy(ws.Allow, ws.Deny)
+	if err != nil {
+		return nil, err
+	}
+	return workspace.New(ws.RootPath, policy.Options{
+		HonorGitignore: ws.HonorGitignore,
+		MaxFileBytes:   ws.MaxFileBytes,
+		Operator:       operator,
+	})
+}
+
+func workspaceBranch(r *http.Request, ws store.Workspace) string {
+	meta, err := workspace.Inspect(r.Context(), ws.RootPath)
+	if err != nil || meta.Branch == "" {
+		return "HEAD"
+	}
+	return meta.Branch
+}
+
+func guestEntryType(kind string) string {
+	if kind == "dir" {
+		return "tree"
+	}
+	return "blob"
+}
+
+func guideEntriesFrom(entries []workspace.Entry) []guideEntry {
+	out := make([]guideEntry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, guideEntry{Path: entry.Path, Type: guestEntryType(entry.Type)})
+	}
+	return out
 }

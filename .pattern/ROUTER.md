@@ -4,20 +4,20 @@
 
 ## Project summary
 
-**ContextPort** publishes selected context from a private git repository as a short-lived URL an online AI can read. The person who wrote the problem statement wanted select remote context of complex private git projects brought into chats with providers such as ChatGPT or Claude via a simple URL for a short period of time. Operators register a repo, scan it, and mint a revocable `/s/{capability}/` link. Guests, including those AI chats, get a file browser and `GET /api/tree`, `/api/blob`, and `/api/commits`. The process is one Go binary with SQLite metadata. The GitHub token stays on the server.
+**ContextPort** is a local gateway for one Git working tree. The person who wrote the problem statement wanted select context from that tree brought into chats with providers such as ChatGPT or Claude for a short time. The operator points the process at the directory and mints a revocable capability. A remote agent sends `Authorization: Bearer` on `/api/v1` to read, validate, diff, and apply. The HTML browser at `/s/{token}/` is for a `read` capability and still uses `/api/tree` and `/api/blob`. `/api/commits` is gone. The process is one Go binary with SQLite metadata. There is no GitHub token setting. GitHub Actions, release binaries, and GitHub Pages distribute the binary.
 
-**gh-relay:** path filtering, the GitHub client, secret scanning, and the Cloudflare quick tunnel in `internal/filter`, `internal/github`, `internal/secretscan`, and `internal/tunnel` are adapted from [soub4i/gh-relay](https://github.com/soub4i/gh-relay) (ADR 0003, ADR 0006). Do not import that module. Ngrok stays upstream.
+**gh-relay:** path filtering, secret scanning, sessions, and the Cloudflare quick tunnel in `internal/filter`, `internal/secretscan`, `internal/session`, and `internal/tunnel` are adapted from [soub4i/gh-relay](https://github.com/soub4i/gh-relay) (ADR 0003, ADR 0006). Do not import that module. Ngrok stays upstream. The GitHub client is not a content source (ADR 0007).
 
 ## Non-negotiables
 
 - Code over docs when they disagree. Planned layering in `docs/architecture/overview.md` is not implemented behavior.
-- Operator routes stay separate from the future publication gateway (`/s/{capability}/...`).
-- Published repo access is read-only, with server-side path filtering before exposure.
+- Operator routes stay on the loopback listener. The guest listener serves `/s/{capability}/...`, `/static/`, and bearer `/api/v1`.
+- Default scope is `read`. `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. Path filtering runs before exposure. The remote agent never receives Git credentials or a Git write command.
 - No MCP or other agent-protocol coupling.
 - JSON `log/slog` only. Never log tokens, passcodes, or capability secrets.
 - Default listen address is loopback. The container image sets `0.0.0.0:8080` and therefore requires `CONTEXTPORT_OPERATOR_TOKEN`.
-- Quality gate is `task check` (gofmt, golangci-lint, race tests, govulncheck).
-- Reuse gh-relay source for GitHub reads, allow/deny policy, secret scanning, guest browsing, sessions, and optional tunnels. Leave unused packages upstream.
+- Quality gate is `task check` (gofmt, golangci-lint, race tests, govulncheck). `task test:fuzz` is not part of that gate.
+- Reuse gh-relay source for allow/deny policy, secret scanning, guest browsing, sessions, and optional tunnels. Leave unused packages upstream. Do not add a GitHub read client.
 
 ## Real commands
 
@@ -30,6 +30,7 @@
 | Multi-arch binaries | `task build:all` → `dist/contextport-{linux,darwin}-{amd64,arm64}` |
 | Unit tests | `task test:unit` |
 | Integration tests | `task test:integration` |
+| Fuzz `Clean` for 20s | `task test:fuzz` (`task check` does not run this) |
 | Lint | `task lint` |
 | Format | `task fmt` |
 | Full gate | `task check` |
@@ -68,16 +69,18 @@ After meaningful work, update the scaffold:
 |-----------------|------------|
 | Add an HTTP route or middleware | `.pattern/patterns/add-http-route.md` |
 | Add or change `CONTEXTPORT_*` config | `.pattern/patterns/add-config-setting.md` |
-| GitHub read, path filter, secret scan, guest browser, session, or tunnel | `.pattern/patterns/reuse-gh-relay.md` |
+| Path filter, secret scan, guest browser, session, or tunnel | `.pattern/patterns/reuse-gh-relay.md` |
+| Local workspace read, change set, or capability scope | `docs/decisions/0007-local-workspace.md` |
 | Prove a change | `.pattern/patterns/run-quality-gate.md` |
 | Understand what exists vs what is planned | `.pattern/context/architecture.md` |
 | Decide whether to reuse or invent | `.pattern/context/decisions.md` |
 | Implement the Cloudflare tunnel | `docs/superpowers/specs/2026-12-14-cloudflare-tunnel-design.md` |
 | Guest reading guide at the copied URL | `docs/superpowers/specs/2026-12-16-guest-guide-design.md` |
 
-## Current state (2026-12-14)
+## Current state (2026-12-16)
 
-- Implemented: operator dashboard, guest file browser and JSON API, hashed capabilities with a 1h/8h/24h/7d TTL and revocation, secret scan gate, demo handbook, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages, `install.sh`, optional `quick` and `named` Cloudflare tunnels (ADR 0006).
+- Implemented: one local Git working tree (ADR 0007), loopback registration, bearer `/api/v1` for read, change sets, validate, diff, and apply, HTML `/s/{token}/` for a `read` capability, hashed capabilities (`read` default; `apply` defaults to 1 hour and maxes at 24 hours), secret scan gate, demo handbook as a temporary Git tree, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages, `install.sh`, optional `quick` and `named` Cloudflare tunnels (ADR 0006).
+- There is no GitHub content source and no GitHub token setting. The request body limit is 4 MiB. A capability for workspace A cannot read or apply a change set created under workspace B.
 - A loopback server without a tunnel is still invisible to ChatGPT and Claude. `cloudflared` must be on `PATH`. The container image does not include it.
-- Still ahead: snapshots, analysis, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token. Local folder sources are a separate effort.
+- Still ahead: snapshots, analysis, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token.
 - Go 1.26 with `modernc.org/sqlite` so builds stay `CGO_ENABLED=0`.

@@ -7,18 +7,19 @@ tags: [gh-relay, reuse, publication]
 
 ## Context
 
-Use this before adding a tunnel or another gh-relay behavior that is not already in this repo. Filter, the GitHub client, and secret scanning are already adapted (ADR 0003). [gh-relay](https://github.com/soub4i/gh-relay) keeps the rest under `internal/`, so new copies are source adaptations.
+Use this before adding a tunnel or another gh-relay behavior that is not already in this repo. Filter, secret scanning, sessions, and the quick tunnel are already adapted (ADR 0003, ADR 0006). The content source is the local Git working tree in `internal/workspace` (ADR 0007). Do not copy a GitHub client back in. [gh-relay](https://github.com/soub4i/gh-relay) keeps the rest under `internal/`, so new copies are source adaptations.
 
 gh-relay packages on `main`:
 
 | Need | Upstream path |
 |------|----------------|
 | Allow/deny globs; deny wins | `internal/filter` |
-| GitHub tree, blob, commits | `internal/github` |
 | Pre-share path and content scan | `internal/secretscan` |
 | GET-only API, passcode, audit, embedded browser | `internal/server` |
 | Session cookie / access code | `internal/session` |
 | Cloudflare, ngrok, or none | `internal/tunnel` |
+
+Upstream `internal/github` is a GitHub content client. ContextPort does not use it. Reads and writes go through `internal/workspace` and `internal/changeset`.
 
 ## Steps
 
@@ -28,7 +29,7 @@ gh-relay packages on `main`:
 4. Fix imports to `github.com/zloeber/contextport/...`. Switch logging to the process `slog` logger. Read settings through `internal/config` (`CONTEXTPORT_*`), not `GH_RELAY_*` or CLI flags.
 5. Keep tests. Replace process-local passcode checks with the capability rules in `docs/security/publication-security.md` when the feature is a durable publication: scoped, expiring, revocable, stored hashed, audited.
 6. Keep the upstream MIT copyright notice on copied files.
-7. Do not add `github.com/soub4i/gh-relay` to `go.mod`. `internal/` cannot be imported. Do not add a GitHub SDK if the copied client is enough.
+7. Do not add `github.com/soub4i/gh-relay` to `go.mod`. `internal/` cannot be imported. Do not add a GitHub SDK or a GitHub token setting.
 
 ## Gotchas
 
@@ -42,7 +43,7 @@ gh-relay packages on `main`:
 ## Verify
 
 ```bash
-go test -race ./internal/filter/... ./internal/github/... ./internal/secretscan/... ./internal/session/...
+go test -race ./internal/filter/... ./internal/secretscan/... ./internal/session/... ./internal/workspace/...
 task check
 ```
 
