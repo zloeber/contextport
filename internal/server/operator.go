@@ -26,15 +26,15 @@ type findingView struct {
 }
 
 type repoView struct {
-	ID        string
-	Label     string
-	Directory string
-	Branch    string
-	Allow     string
-	Deny      string
-	Scanned   string
-	Findings  []findingView
-	High      int
+	ID           string
+	Label        string
+	Directory    string
+	Branch       string
+	Allow        string
+	Deny         string
+	Scanned      string
+	Findings     []findingView
+	MoreFindings int
 }
 
 type pubView struct {
@@ -79,8 +79,7 @@ type dashboardPage struct {
 	Error         string
 	Notice        string
 	RevealURL     string
-	RevealBearer  string
-	RevealAPI     string
+	RevealPrompt  string
 	Repos         []repoView
 	Pubs          []pubView
 	Changes       []changeView
@@ -172,8 +171,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if scope, token := h.consumeReveal(w, r); token != "" {
 		if scope == "propose" || scope == "apply" {
-			page.RevealBearer = "Authorization: Bearer " + token
-			page.RevealAPI = h.apiBase(r)
+			page.RevealPrompt = writeCapabilityPrompt(scope, h.publicURL(r, token))
 		} else {
 			page.RevealURL = h.publicURL(r, token)
 		}
@@ -217,11 +215,20 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	names := map[string]string{}
 	byID := map[string]store.Workspace{}
 	for _, ws := range workspaces {
-		page.Repos = append(page.Repos, toRepoView(r, ws))
+		view := toRepoView(r, ws)
+		if report, ok := h.lookupScan(ws.ID); ok {
+			view.Findings = report.findings
+			view.MoreFindings = report.more
+			view.Scanned = report.at.Format("02 Jan 15:04")
+		}
+		page.Repos = append(page.Repos, view)
 		names[ws.ID] = ws.Name
 		byID[ws.ID] = ws
 	}
 	for _, grant := range caps {
+		if grant.Status(now) == "revoked" {
+			continue
+		}
 		page.Pubs = append(page.Pubs, toPubView(grant, names[grant.WorkspaceID], now))
 	}
 	for _, cs := range changes {
@@ -372,15 +379,18 @@ func (h *handler) scanRepo(w http.ResponseWriter, r *http.Request) {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	high, err := highRiskVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
+	result, err := scanVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
 	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	if high {
-		h.redirect(w, r, "error", "Scan found high-risk files. Adjust the deny rules before creating a link.")
+	views := highRiskViews(result.Findings)
+	if len(views) > 0 {
+		h.rememberScan(ws.ID, views)
+		h.redirect(w, r, "error", riskFlash("Scan found high-risk files", views, result.ContentCut)+". Adjust the deny rules before creating a link.")
 		return
 	}
+	h.forgetScan(ws.ID)
 	h.redirect(w, r, "notice", "Scan finished with no high-risk files.")
 }
 
@@ -388,10 +398,12 @@ func (h *handler) deleteRepo(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.guardPost(w, r); !ok {
 		return
 	}
-	if err := h.store.DeleteWorkspace(r.Context(), r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := h.store.DeleteWorkspace(r.Context(), id); err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
+	h.forgetScan(id)
 	h.redirect(w, r, "notice", "Workspace removed.")
 }
 
@@ -432,13 +444,15 @@ func (h *handler) createPublication(w http.ResponseWriter, r *http.Request) {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	high, err := highRiskVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
+	result, err := scanVisible(ws.RootPath, ws.Allow, ws.Deny, h.cfg.ScanContent)
 	if err != nil {
 		h.redirect(w, r, "error", cleanError(err))
 		return
 	}
-	if high {
-		h.redirect(w, r, "error", "Publication blocked. The scan found high-risk files in the visible tree.")
+	views := highRiskViews(result.Findings)
+	if len(views) > 0 {
+		h.rememberScan(ws.ID, views)
+		h.redirect(w, r, "error", riskFlash("Publication blocked. The scan found high-risk files", views, result.ContentCut))
 		return
 	}
 	raw, hash, prefix, err := capability.NewToken()
@@ -607,6 +621,22 @@ func toPubView(grant store.Capability, label string, now time.Time) pubView {
 		Expires: grant.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
 		Status:  grant.Status(now),
 	}
+}
+
+func writeCapabilityPrompt(scope, pageURL string) string {
+	var b strings.Builder
+	b.WriteString("Open this URL with web browsing only. There is no ContextPort tool in this chat. Do not use code execution and do not call /api/.\n\n")
+	b.WriteString("This is a " + scope + " capability. You may read the files linked on the page and you may change files by replying with the CONTEXTPORT-FILE blocks the page shows. You cannot create the change set yourself.\n\n")
+	if scope == "apply" {
+		b.WriteString("The operator pastes your reply into ContextPort. Apply does not wait for dashboard approval.\n\n")
+	} else {
+		b.WriteString("The operator pastes your reply into ContextPort. Apply stays forbidden until they approve that change set on the local dashboard.\n\n")
+	}
+	b.WriteString(pageURL)
+	if !strings.HasSuffix(pageURL, "\n") {
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 func capabilityScope(scope string) bool {

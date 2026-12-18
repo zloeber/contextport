@@ -77,7 +77,7 @@ main { padding: 1.6rem 1.4rem 3rem; max-width: 1180px; }
 }
 .form-grid, .repo-card { display: grid; gap: 0.7rem; }
 label { display: grid; gap: 0.28rem; font-size: 0.82rem; letter-spacing: 0.04em; text-transform: uppercase; }
-input, select {
+input, select, textarea {
   text-transform: none;
   letter-spacing: 0;
   font-size: 1rem;
@@ -116,6 +116,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .reveal { border: 1px dashed var(--copper); padding: 1rem; margin-bottom: 1rem; display: grid; gap: 0.55rem; background: white; }
 .reveal code, .commit-sha, .line-no { font-family: var(--mono); }
 .reveal code { overflow-wrap: anywhere; font-size: 0.92rem; }
+.prompt { white-space: pre-wrap; overflow-x: auto; font-family: var(--mono); font-size: 0.82rem; background: var(--paper-2); padding: 0.75rem; margin: 0; }
 .change-file { margin: 0.35rem 0 0; }
 .diff { white-space: pre-wrap; overflow-x: auto; font-family: var(--mono); font-size: 0.85rem; background: var(--paper-2); padding: 0.75rem; margin: 0.35rem 0 0.8rem; }
 .activity { margin-top: 1.4rem; }

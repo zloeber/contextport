@@ -91,8 +91,8 @@ func (h *handler) setFlash(w http.ResponseWriter, r *http.Request, level, text s
 	if text == "" {
 		return
 	}
-	if len(text) > 240 {
-		text = text[:240]
+	if len(text) > 700 {
+		text = text[:700]
 	}
 	raw, err := json.Marshal(flashMessage{Level: level, Text: text})
 	if err != nil {
@@ -149,19 +149,6 @@ func (h *handler) consumeReveal(w http.ResponseWriter, r *http.Request) (scope, 
 		return "read", cookie.Value
 	}
 	return scope, token
-}
-
-func (h *handler) apiBase(r *http.Request) string {
-	if h.tunnel != nil {
-		if origin := strings.TrimRight(h.tunnel.Status().Origin, "/"); origin != "" {
-			return origin + "/api/v1"
-		}
-	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host + "/api/v1"
 }
 
 func (h *handler) publicURL(r *http.Request, token string) string {

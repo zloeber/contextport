@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"time"
 
 	"github.com/zloeber/contextport/internal/capability"
@@ -38,6 +39,11 @@ func (h *handler) guestRedirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/s/"+r.PathValue("token")+"/", http.StatusSeeOther)
 }
 
+type guideLink struct {
+	Path string
+	Href string
+}
+
 type guidePage struct {
 	Repo       string
 	Branch     string
@@ -46,6 +52,11 @@ type guidePage struct {
 	TreeURL    string
 	BlobURL    string
 	BrowseURL  string
+	CanChange  bool
+	Scope      string
+	ChangeNote string
+	Files      []guideLink
+	FilesCut   bool
 	Start      []string
 	StartHrefs []string
 	Map        []guideRow
@@ -55,7 +66,7 @@ type guidePage struct {
 }
 
 func (h *handler) guestGuide(w http.ResponseWriter, r *http.Request) {
-	grant, ws, ok := h.resolveGuest(w, r)
+	grant, ws, ok := h.resolveGuestScope(w, r, "read", "propose", "apply")
 	if !ok {
 		return
 	}
@@ -72,6 +83,16 @@ func (h *handler) guestGuide(w http.ResponseWriter, r *http.Request) {
 		TreeURL:   base + "/api/tree",
 		BlobURL:   base + "/api/blob",
 		BrowseURL: base + "/browse",
+	}
+	if grant.Scope == "propose" || grant.Scope == "apply" {
+		page.CanChange = true
+		page.Scope = grant.Scope
+		page.Intro = "This is a filtered view of " + ws.Name + " on " + branch + " until " + expires + ". You may read the files linked on this page and you may change files. Open those links with the same web browsing tool that opened this page. Do not use code execution. Do not request any /api/ URL. This chat cannot send POST or PUT."
+		if grant.Scope == "apply" {
+			page.ChangeNote = "The operator pastes your reply into ContextPort. After that, apply does not wait for dashboard approval."
+		} else {
+			page.ChangeNote = "The operator pastes your reply into ContextPort. Apply stays forbidden until they approve that change set on the local dashboard."
+		}
 	}
 	reader, err := openWorkspaceReader(ws)
 	if err != nil {
@@ -92,10 +113,69 @@ func (h *handler) guestGuide(w http.ResponseWriter, r *http.Request) {
 	for i, item := range paths {
 		page.StartHrefs[i] = page.BlobURL + "?path=" + url.QueryEscape(item)
 	}
+	if page.CanChange {
+		page.Files, page.FilesCut = guideFileLinks(base, guideEntries)
+		for i, item := range paths {
+			page.StartHrefs[i] = base + "/file?path=" + url.QueryEscape(item)
+		}
+	}
 	page.Map, page.MapRest = guideMap(guideEntries)
 	page.MapEmpty = len(guideEntries) == 0
 	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "guide", "", r.RemoteAddr, time.Now())
 	h.render(w, "guide", page)
+}
+
+const maxGuideFiles = 400
+
+func guideFileLinks(base string, entries []guideEntry) ([]guideLink, bool) {
+	var paths []string
+	for _, entry := range entries {
+		if entry.Type == "blob" && entry.Path != "" {
+			paths = append(paths, entry.Path)
+		}
+	}
+	sort.Strings(paths)
+	cut := false
+	if len(paths) > maxGuideFiles {
+		paths = paths[:maxGuideFiles]
+		cut = true
+	}
+	links := make([]guideLink, 0, len(paths))
+	for _, item := range paths {
+		links = append(links, guideLink{Path: item, Href: base + "/file?path=" + url.QueryEscape(item)})
+	}
+	return links, cut
+}
+
+func (h *handler) guestFile(w http.ResponseWriter, r *http.Request) {
+	grant, ws, ok := h.resolveGuestScope(w, r, "read", "propose", "apply")
+	if !ok {
+		return
+	}
+	reader, err := openWorkspaceReader(ws)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := reader.Blob(r.Context(), r.URL.Query().Get("path"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	_ = h.store.AddAudit(r.Context(), ws.ID, grant.ID, "view", file.Path, r.RemoteAddr, time.Now())
+	h.render(w, "file", filePage{
+		Repo:    ws.Name,
+		Path:    file.Path,
+		SHA:     file.SHA256,
+		Content: file.Content,
+	})
+}
+
+type filePage struct {
+	Repo    string
+	Path    string
+	SHA     string
+	Content string
 }
 
 func (h *handler) guestPage(w http.ResponseWriter, r *http.Request) {
@@ -163,12 +243,16 @@ func (h *handler) guestBlob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) resolveGuest(w http.ResponseWriter, r *http.Request) (store.Capability, store.Workspace, bool) {
+	return h.resolveGuestScope(w, r, "read")
+}
+
+func (h *handler) resolveGuestScope(w http.ResponseWriter, r *http.Request, scopes ...string) (store.Capability, store.Workspace, bool) {
 	if h.store == nil {
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
 		return store.Capability{}, store.Workspace{}, false
 	}
 	grant, err := h.store.FindCapability(r.Context(), capability.HashToken(r.PathValue("token")), time.Now())
-	if err != nil || grant.Scope != "read" {
+	if err != nil || !scopeListed(grant.Scope, scopes) {
 		if !h.limit.allow(clientKey(r), 30, time.Minute) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return store.Capability{}, store.Workspace{}, false
@@ -182,6 +266,15 @@ func (h *handler) resolveGuest(w http.ResponseWriter, r *http.Request) (store.Ca
 		return store.Capability{}, store.Workspace{}, false
 	}
 	return grant, ws, true
+}
+
+func scopeListed(scope string, scopes []string) bool {
+	for _, item := range scopes {
+		if scope == item {
+			return true
+		}
+	}
+	return false
 }
 
 func openWorkspaceReader(ws store.Workspace) (*workspace.Reader, error) {

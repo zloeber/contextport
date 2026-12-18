@@ -724,6 +724,29 @@ func TestChangesetDoesNotDiscloseHiddenBytes(t *testing.T) {
 	}
 }
 
+func TestPathTokenCreatesChangeset(t *testing.T) {
+	fx := newWorkspaceFixture(t, "propose")
+	created := fx.send(fx.guest, http.MethodPost, "/s/"+fx.token+"/api/v1/changesets", "", map[string]any{})
+	if created.Code != http.StatusOK {
+		t.Fatalf("create status = %d body = %s", created.Code, redactWorkspace(created.Body.String(), fx))
+	}
+	if !strings.Contains(created.Body.String(), `"id"`) {
+		t.Fatalf("create body = %s", redactWorkspace(created.Body.String(), fx))
+	}
+	tree := fx.send(fx.guest, http.MethodGet, "/s/"+fx.token+"/api/v1/tree", "", nil)
+	if tree.Code != http.StatusOK {
+		t.Fatalf("tree status = %d body = %s", tree.Code, redactWorkspace(tree.Body.String(), fx))
+	}
+	if strings.Contains(fx.log.String(), fx.token) {
+		t.Fatal("access log contains the path token")
+	}
+	reader := newWorkspaceFixture(t, "read")
+	denied := reader.send(reader.guest, http.MethodPost, "/s/"+reader.token+"/api/v1/changesets", "", map[string]any{})
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("read create status = %d", denied.Code)
+	}
+}
+
 func assertHiddenFileResponse(t *testing.T, fx workspaceFixture, rec *httptest.ResponseRecorder, secret []byte) {
 	t.Helper()
 	body := rec.Body.String()

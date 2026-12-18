@@ -9,7 +9,7 @@ ContextPort is one Go process. It points at one local Git working tree and mints
 
 GitHub is not a content source. There is no GitHub token setting. GitHub Actions, release binaries, and GitHub Pages distribute the binary.
 
-Agents send `Authorization: Bearer` on `/api/v1` for read, change sets, validate, diff, and apply. The HTML browser still uses `/s/{token}/api/tree` and `/api/blob`. Only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is gone.
+Agents that can set a header send `Authorization: Bearer` on `/api/v1` for read, change sets, validate, diff, and apply. A chat that can only open links uses `/s/{token}/`. `read` still browses `/s/{token}/api/tree` and `/api/blob`. `propose` and `apply` open a page that lists `/s/{token}/api/v1` URLs, with the token in the path and no Authorization header. `/browse` stays `read` only. `/api/commits` is gone.
 
 `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. The remote agent never receives Git credentials or a Git write command. Git metadata is `rev-parse` and `status` with a cleared environment.
 
