@@ -40,6 +40,45 @@ The HTML browser still uses `/s/{token}/api/tree` and `/api/blob` for a `read` c
 
 The request body limit is 4 MiB (`CONTEXTPORT_MAX_REQUEST_BYTES` / `MaxRequestBytes`). There is no GitHub token setting. The remote agent never receives Git credentials or a Git write command.
 
+## Proposal gateway
+
+Several agents can use one workspace. Each agent is an endpoint: a stable id, a display name, its own secret, and its own permissions. Endpoints share the repository and the path policy. They do not share tokens, and one endpoint cannot change another.
+
+Register an endpoint on the loopback dashboard. The default permission is `read`. Check `propose` to let that agent submit changes. Check `apply` only when that agent may write without dashboard approval. Optional path restrictions, such as `docs` and `README.md`, narrow access. They cannot reveal `.git`, `.env`, a cache, or anything else the workspace already denies. The secret is shown once. Rotate replaces it. Revoke cuts it off on the next request. Older single-scope links keep working: an empty permission list still means `read`, `propose`, or `apply`.
+
+An agent that can set a header submits every file in one JSON body. This stores a proposal. It does not edit the work tree, create a branch, or make a commit.
+
+```http
+POST /api/v1/proposals HTTP/1.1
+Authorization: Bearer <capability>
+Content-Type: application/json
+Idempotency-Key: chat-42
+
+{
+  "title": "Document the gateway",
+  "client_type": "chatgpt",
+  "agent_id": "chatgpt",
+  "files": [
+    {
+      "path": "README.md",
+      "operation": "replace",
+      "base_sha256": "<sha256 of the current file bytes>",
+      "content": "# ContextPort\n"
+    }
+  ]
+}
+```
+
+`base_sha256` is the SHA-256 of the file bytes returned by `GET /api/v1/blob`. It is not a Git blob id. The response `base_revision` is `git rev-parse HEAD` at creation. A create fails when the path already exists. A replace fails when the hash does not match. The same idempotency key and payload return the same proposal. A different payload with that key is rejected. At most 20 files are accepted, inside the 4 MiB body limit.
+
+`GET /api/v1/proposals` and `GET /api/v1/proposals/{id}` are read-only. `POST /api/v1/proposals/{id}/validate` rechecks the current tree and does not change the stored bytes. `POST /api/v1/proposals/{id}/apply` is the only call that writes. A `propose` endpoint still waits for approval on the local dashboard. An `apply` endpoint can apply a proposal that still matches. If two proposals touch the same file, both are kept and each names the other. Applying one does not rewrite the other. The second apply fails when the bytes have moved on.
+
+`inspect_proposals` lets an endpoint read its own proposals. Workspace-wide inspection is a separate check. A client that cannot set a header can call the same paths under `/s/{token}/api/v1/`. The token in that URL is the secret. There is no MCP server in this process. The HTTP API is the shared boundary.
+
+The operator reviews the proposal on the dashboard: title, endpoint, diff, conflicts, and approval. Discard removes the proposal and does not write the workspace.
+
+Hard-deny paths include `.git`, `.env`, private keys, credential files, `node_modules`, virtual environments, build outputs (`build`, `dist`, `target`), temporary directories, and tool caches. A negated `.gitignore` rule cannot put those back. Writes also reject absolute paths, `..`, a symlink target, and a parent directory that is a symlink.
+
 ## Current status
 
 The operator registers a local directory and creates a revocable capability. Guests with a `read` capability open `/s/{capability}/` for a reading guide and `/s/{capability}/browse` for the file browser. Agents use bearer `/api/v1`. Path filtering and secret scanning are adapted from [gh-relay](https://github.com/soub4i/gh-relay). See `docs/decisions/0007-local-workspace.md`.

@@ -18,6 +18,9 @@ var migration0003 string
 //go:embed 0004_approval_audit.sql
 var migration0004 string
 
+//go:embed 0005_endpoints.sql
+var migration0005 string
+
 type migration struct {
 	version int
 	sql     string
@@ -84,6 +87,7 @@ func embeddedMigrations() []migration {
 		{version: 2, sql: migration0002},
 		{version: 3, sql: migration0003},
 		{version: 4, sql: migration0004},
+		{version: 5, sql: migration0005},
 	}
 }
 

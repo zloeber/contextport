@@ -23,7 +23,11 @@ func MandatoryDeny(rel string) bool {
 
 func deniedSegment(seg string) bool {
 	switch seg {
-	case ".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".password-store", ".docker", "secrets":
+	case ".git", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".password-store", ".docker", "secrets",
+		"node_modules", ".venv", "venv", "__pycache__",
+		".cache", ".npm", ".pnpm", ".yarn", ".next", ".turbo", ".tox",
+		".mypy_cache", ".pytest_cache", ".ruff_cache",
+		"dist", "build", "target", "tmp", ".tmp", "coverage", ".contextport":
 		return true
 	default:
 		return false
@@ -37,7 +41,7 @@ func deniedBasename(base string) bool {
 	switch base {
 	case ".npmrc", ".pypirc", ".netrc", ".gitsecrets.lock",
 		"credentials", "credentials.json", "credentials.yml", "credentials.yaml",
-		"kubeconfig", "terraform.tfvars", "secretfile.yml",
+		"kubeconfig", "terraform.tfvars", "secretfile.yml", "contextport.db",
 		"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519":
 		return true
 	default:

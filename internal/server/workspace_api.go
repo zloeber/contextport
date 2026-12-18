@@ -57,8 +57,13 @@ type workspacePolicyBody struct {
 }
 
 type workspaceCapabilityBody struct {
-	Scope     string `json:"scope"`
-	ExpiresAt string `json:"expires_at"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name,omitempty"`
+	Scope        string   `json:"scope"`
+	Permissions  []string `json:"permissions"`
+	PathPrefixes []string `json:"path_prefixes,omitempty"`
+	InspectAll   bool     `json:"inspect_all"`
+	ExpiresAt    string   `json:"expires_at"`
 }
 
 type workspaceTreeEntry struct {
@@ -111,10 +116,16 @@ func registerWorkspaceAPI(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("GET /api/v1/changesets/{id}/diff", h.changesetDiff)
 	mux.HandleFunc("POST /api/v1/changesets/{id}/apply", h.changesetApply)
 	mux.HandleFunc("DELETE /api/v1/changesets/{id}", h.changesetDelete)
+	mux.HandleFunc("POST /api/v1/proposals", h.proposalCreate)
+	mux.HandleFunc("GET /api/v1/proposals", h.proposalList)
+	mux.HandleFunc("GET /api/v1/proposals/{id}", h.proposalInspect)
+	mux.HandleFunc("GET /api/v1/proposals/{id}/status", h.proposalStatus)
+	mux.HandleFunc("POST /api/v1/proposals/{id}/validate", h.proposalValidate)
+	mux.HandleFunc("POST /api/v1/proposals/{id}/apply", h.proposalApply)
 }
 
 func (h *handler) workspaceGet(w http.ResponseWriter, r *http.Request) {
-	opened, ok := h.openWorkspace(w, r)
+	opened, ok := h.openWorkspaceRead(w, r)
 	if !ok {
 		return
 	}
@@ -140,15 +151,12 @@ func (h *handler) workspaceGet(w http.ResponseWriter, r *http.Request) {
 			Binary:         "deny",
 			Rules:          rules,
 		},
-		Capability: workspaceCapabilityBody{
-			Scope:     opened.cap.Scope,
-			ExpiresAt: opened.cap.ExpiresAt.UTC().Format(time.RFC3339),
-		},
+		Capability: capabilityBody(opened.cap),
 	})
 }
 
 func (h *handler) workspaceTree(w http.ResponseWriter, r *http.Request) {
-	opened, ok := h.openWorkspace(w, r)
+	opened, ok := h.openWorkspaceRead(w, r)
 	if !ok {
 		return
 	}
@@ -159,6 +167,9 @@ func (h *handler) workspaceTree(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]workspaceTreeEntry, 0, len(entries))
 	for _, entry := range entries {
+		if !opened.cap.Shows(entry.Path, entry.Type == "dir") {
+			continue
+		}
 		out = append(out, workspaceTreeEntry{
 			Path:   entry.Path,
 			Type:   entry.Type,
@@ -173,13 +184,17 @@ func (h *handler) workspaceTree(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) workspaceBlob(w http.ResponseWriter, r *http.Request) {
-	opened, ok := h.openWorkspace(w, r)
+	opened, ok := h.openWorkspaceRead(w, r)
 	if !ok {
 		return
 	}
 	blob, err := opened.rd.Blob(r.Context(), r.URL.Query().Get("path"))
 	if err != nil {
 		writeWorkspaceReadErr(w, err)
+		return
+	}
+	if !opened.cap.AllowsPath(blob.Path) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": workspaceNotFound})
 		return
 	}
 	if writeScope(opened.cap.Scope) {
@@ -194,7 +209,7 @@ func (h *handler) workspaceBlob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) workspaceSearch(w http.ResponseWriter, r *http.Request) {
-	opened, ok := h.openWorkspace(w, r)
+	opened, ok := h.openWorkspaceRead(w, r)
 	if !ok {
 		return
 	}
@@ -210,6 +225,9 @@ func (h *handler) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]workspaceMatch, 0, len(matches))
 	for _, match := range matches {
+		if !opened.cap.AllowsPath(match.Path) {
+			continue
+		}
 		out = append(out, workspaceMatch{Path: match.Path, Line: match.Line, Snippet: match.Snippet})
 	}
 	if writeScope(opened.cap.Scope) {
@@ -219,7 +237,7 @@ func (h *handler) workspaceSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) workspaceStatus(w http.ResponseWriter, r *http.Request) {
-	opened, ok := h.openWorkspace(w, r)
+	opened, ok := h.openWorkspaceRead(w, r)
 	if !ok {
 		return
 	}
@@ -230,6 +248,9 @@ func (h *handler) workspaceStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	entries := make([]workspaceStatusEntry, 0, len(meta.Entries))
 	for _, entry := range meta.Entries {
+		if !opened.cap.AllowsPath(entry.Path) {
+			continue
+		}
 		entries = append(entries, workspaceStatusEntry{Path: entry.Path, Code: entry.Code})
 	}
 	if writeScope(opened.cap.Scope) {
@@ -262,10 +283,11 @@ func (h *handler) openWorkspace(w http.ResponseWriter, r *http.Request) (workspa
 		writeWorkspaceFailure(w)
 		return workspaceGate{}, false
 	}
-	if !workspaceReadScope(found.Scope) {
+	if !found.Allows("read") && !found.Allows("propose") && !found.Allows("apply") && !found.Allows("inspect_proposals") {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": workspaceForbidden})
 		return workspaceGate{}, false
 	}
+	_ = h.store.TouchCapability(r.Context(), found.ID, time.Now())
 	ws, err := h.store.GetWorkspace(r.Context(), found.WorkspaceID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -302,6 +324,30 @@ func bearerToken(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return token, true
+}
+
+func (h *handler) openWorkspaceRead(w http.ResponseWriter, r *http.Request) (workspaceGate, bool) {
+	opened, ok := h.openWorkspace(w, r)
+	if !ok {
+		return workspaceGate{}, false
+	}
+	if !opened.cap.Allows("read") {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": workspaceForbidden})
+		return workspaceGate{}, false
+	}
+	return opened, true
+}
+
+func capabilityBody(cap store.Capability) workspaceCapabilityBody {
+	return workspaceCapabilityBody{
+		ID:           cap.ID,
+		Name:         cap.DisplayName,
+		Scope:        cap.Scope,
+		Permissions:  cap.PermissionList(),
+		PathPrefixes: cap.PrefixList(),
+		InspectAll:   cap.InspectAll,
+		ExpiresAt:    cap.ExpiresAt.UTC().Format(time.RFC3339),
+	}
 }
 
 func workspaceReadScope(scope string) bool {
@@ -350,7 +396,7 @@ func (h *handler) changesetCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		ttl = time.Duration(*body.TTLSeconds) * time.Second
 	}
-	cs, err := h.stager().Create(r.Context(), opened.ws.ID, opened.cap.ID, ttl)
+	cs, err := h.stagerFor(opened.cap).Create(r.Context(), opened.ws.ID, opened.cap.ID, ttl)
 	if err != nil {
 		writeChangesetErr(w, err)
 		return
@@ -384,7 +430,7 @@ func (h *handler) changesetPutFile(w http.ResponseWriter, r *http.Request) {
 		BaseSHA256: body.BaseSHA256,
 		Content:    []byte(body.Content),
 	}
-	if err := h.stager().Stage(r.Context(), opened.ws, r.PathValue("id"), file); err != nil {
+	if err := h.stagerFor(opened.cap).Stage(r.Context(), opened.ws, r.PathValue("id"), file); err != nil {
 		writeChangesetErr(w, err)
 		return
 	}
@@ -401,7 +447,7 @@ func (h *handler) changesetValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := h.stager().Validate(r.Context(), opened.ws, id); err != nil {
+	if err := h.stagerFor(opened.cap).Validate(r.Context(), opened.ws, id); err != nil {
 		writeChangesetErr(w, err)
 		return
 	}
@@ -413,7 +459,7 @@ func (h *handler) changesetDiff(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	diff, err := h.stager().Diff(r.Context(), opened.ws, r.PathValue("id"))
+	diff, err := h.stagerFor(opened.cap).Diff(r.Context(), opened.ws, r.PathValue("id"))
 	if err != nil {
 		writeChangesetErr(w, err)
 		return
@@ -426,7 +472,7 @@ func (h *handler) changesetApply(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := h.stager().Apply(r.Context(), opened.ws, r.PathValue("id"), opened.cap.Scope)
+	result, err := h.stagerFor(opened.cap).Apply(r.Context(), opened.ws, r.PathValue("id"), opened.cap.Scope)
 	if err != nil {
 		writeChangesetErr(w, err)
 		return
@@ -439,7 +485,7 @@ func (h *handler) changesetDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.stager().Delete(r.Context(), opened.ws.ID, r.PathValue("id")); err != nil {
+	if err := h.stagerFor(opened.cap).Delete(r.Context(), opened.ws.ID, r.PathValue("id")); err != nil {
 		writeChangesetErr(w, err)
 		return
 	}
@@ -476,7 +522,7 @@ func (h *handler) openWorkspaceWrite(w http.ResponseWriter, r *http.Request) (wo
 	if !ok {
 		return workspaceGate{}, false
 	}
-	if opened.cap.Scope != "propose" && opened.cap.Scope != "apply" {
+	if !opened.cap.Allows("propose") && !opened.cap.Allows("apply") {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": workspaceForbidden})
 		return workspaceGate{}, false
 	}

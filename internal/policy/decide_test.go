@@ -34,6 +34,14 @@ func TestDecideMandatoryBeforeGitignoreAndOperator(t *testing.T) {
 		t.Fatalf("Decide(.env, empty operator) = %v, want ErrMandatory", err)
 	}
 
+	err = Decide(Input{Rel: "node_modules/keep.js", Gitignored: false, Size: 4}, Options{
+		HonorGitignore: true,
+		MaxFileBytes:   1024,
+	})
+	if err != ErrMandatory {
+		t.Fatalf("Decide(node_modules/keep.js, gitignore negation) = %v, want ErrMandatory", err)
+	}
+
 	err = Decide(Input{Rel: ".env", Gitignored: true, Size: 4}, Options{
 		HonorGitignore: true,
 		MaxFileBytes:   1024,

@@ -49,14 +49,20 @@ type Workspace struct {
 }
 
 type Capability struct {
-	ID          string
-	WorkspaceID string
-	TokenHash   string
-	TokenPrefix string
-	Scope       string
-	ExpiresAt   time.Time
-	RevokedAt   *time.Time
-	CreatedAt   time.Time
+	ID           string
+	WorkspaceID  string
+	TokenHash    string
+	TokenPrefix  string
+	Scope        string
+	ExpiresAt    time.Time
+	RevokedAt    *time.Time
+	CreatedAt    time.Time
+	DisplayName  string
+	Description  string
+	Permissions  string
+	PathPrefixes string
+	InspectAll   bool
+	LastUsedAt   *time.Time
 }
 
 func (c Capability) Status(now time.Time) string {
@@ -81,7 +87,33 @@ type Changeset struct {
 	AppliedAt      *time.Time
 	Error          string
 	ApprovalDigest string
+	Title          string
+	Description    string
+	AgentID        string
+	ClientType     string
+	TaskRef        string
+	IdempotencyKey string
+	PayloadSHA256  string
+	BaseRevision   string
+	Kind           string
+	Sealed         bool
 }
+
+// ProposalMeta is the immutable description stored with a proposal change set.
+type ProposalMeta struct {
+	Title          string
+	Description    string
+	AgentID        string
+	ClientType     string
+	TaskRef        string
+	IdempotencyKey string
+	PayloadSHA256  string
+	BaseRevision   string
+}
+
+const capabilityColumns = "id, workspace_id, token_hash, token_prefix, scope, expires_at, revoked_at, created_at, display_name, description, permissions, path_prefixes, inspect_all, last_used_at"
+
+const changesetColumns = "id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest, title, description, agent_id, client_type, task_ref, idempotency_key, payload_sha256, base_revision, kind, sealed"
 
 type ChangesetFile struct {
 	ChangesetID  string
@@ -259,9 +291,7 @@ func (s *Store) CreateCapability(ctx context.Context, workspaceID, hash, prefix,
 }
 
 func (s *Store) FindCapability(ctx context.Context, hash string, now time.Time) (Capability, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, workspace_id, token_hash, token_prefix, scope, expires_at, revoked_at, created_at
-		FROM capabilities WHERE token_hash = ?`, hash)
+	row := s.db.QueryRowContext(ctx, `SELECT `+capabilityColumns+` FROM capabilities WHERE token_hash = ?`, hash)
 	capability, err := scanCapability(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Capability{}, ErrNotFound
@@ -276,9 +306,7 @@ func (s *Store) FindCapability(ctx context.Context, hash string, now time.Time) 
 }
 
 func (s *Store) ListCapabilities(ctx context.Context) ([]Capability, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, workspace_id, token_hash, token_prefix, scope, expires_at, revoked_at, created_at
-		FROM capabilities ORDER BY created_at DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+capabilityColumns+` FROM capabilities ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -358,9 +386,7 @@ func (s *Store) ListChangesetFiles(ctx context.Context, changesetID string) ([]C
 }
 
 func (s *Store) ListChangesets(ctx context.Context) ([]Changeset, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest
-		FROM changesets ORDER BY created_at DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+changesetColumns+` FROM changesets ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -377,9 +403,7 @@ func (s *Store) ListChangesets(ctx context.Context) ([]Changeset, error) {
 }
 
 func (s *Store) GetChangeset(ctx context.Context, id, workspaceID string) (Changeset, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest
-		FROM changesets WHERE id = ? AND workspace_id = ?`, id, workspaceID)
+	row := s.db.QueryRowContext(ctx, `SELECT `+changesetColumns+` FROM changesets WHERE id = ? AND workspace_id = ?`, id, workspaceID)
 	cs, err := scanChangeset(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Changeset{}, ErrNotFound
@@ -405,9 +429,7 @@ func (s *Store) SetChangesetFileResult(ctx context.Context, changesetID, path, r
 }
 
 func (s *Store) ApproveChangeset(ctx context.Context, id, digest string, at time.Time) (Changeset, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, workspace_id, capability_id, status, created_at, expires_at, validated_at, approved_at, applied_at, error, approval_digest
-		FROM changesets WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+changesetColumns+` FROM changesets WHERE id = ?`, id)
 	cs, err := scanChangeset(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Changeset{}, ErrNotFound
@@ -485,9 +507,7 @@ type rowScanner interface {
 }
 
 func (s *Store) getCapability(ctx context.Context, id string) (Capability, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, workspace_id, token_hash, token_prefix, scope, expires_at, revoked_at, created_at
-		FROM capabilities WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+capabilityColumns+` FROM capabilities WHERE id = ?`, id)
 	capability, err := scanCapability(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Capability{}, ErrNotFound
@@ -514,10 +534,16 @@ func scanWorkspace(row rowScanner) (Workspace, error) {
 func scanCapability(row rowScanner) (Capability, error) {
 	var capability Capability
 	var expires, created string
-	var revoked sql.NullString
-	if err := row.Scan(&capability.ID, &capability.WorkspaceID, &capability.TokenHash, &capability.TokenPrefix, &capability.Scope, &expires, &revoked, &created); err != nil {
+	var revoked, lastUsed sql.NullString
+	var inspectAll int
+	if err := row.Scan(
+		&capability.ID, &capability.WorkspaceID, &capability.TokenHash, &capability.TokenPrefix, &capability.Scope,
+		&expires, &revoked, &created, &capability.DisplayName, &capability.Description, &capability.Permissions,
+		&capability.PathPrefixes, &inspectAll, &lastUsed,
+	); err != nil {
 		return Capability{}, err
 	}
+	capability.InspectAll = inspectAll != 0
 	var err error
 	if capability.ExpiresAt, err = parseTime(expires); err != nil {
 		return Capability{}, err
@@ -532,6 +558,13 @@ func scanCapability(row rowScanner) (Capability, error) {
 		}
 		capability.RevokedAt = &ts
 	}
+	if lastUsed.Valid && lastUsed.String != "" {
+		ts, err := parseTime(lastUsed.String)
+		if err != nil {
+			return Capability{}, err
+		}
+		capability.LastUsedAt = &ts
+	}
 	return capability, nil
 }
 
@@ -540,12 +573,16 @@ func scanChangeset(row rowScanner) (Changeset, error) {
 	var created, expires string
 	var validated, approved, applied sql.NullString
 	var digest sql.NullString
+	var sealed int
 	if err := row.Scan(
 		&cs.ID, &cs.WorkspaceID, &cs.CapabilityID, &cs.Status, &created, &expires,
 		&validated, &approved, &applied, &cs.Error, &digest,
+		&cs.Title, &cs.Description, &cs.AgentID, &cs.ClientType, &cs.TaskRef,
+		&cs.IdempotencyKey, &cs.PayloadSHA256, &cs.BaseRevision, &cs.Kind, &sealed,
 	); err != nil {
 		return Changeset{}, err
 	}
+	cs.Sealed = sealed != 0
 	var err error
 	if cs.CreatedAt, err = parseTime(created); err != nil {
 		return Changeset{}, err

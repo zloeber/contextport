@@ -119,6 +119,37 @@ func TestMandatoryDenySegmentsBasenamesAndExtensions(t *testing.T) {
 	}
 }
 
+func TestMandatoryDenyCachesAndGeneratedTrees(t *testing.T) {
+	for _, rel := range []string{
+		"node_modules/keep.js",
+		".venv/bin/python",
+		"venv/lib/site.txt",
+		"pkg/__pycache__/a.pyc",
+		".cache/pip/x",
+		".npm/x",
+		".pnpm/x",
+		".yarn/x",
+		".next/x",
+		".turbo/x",
+		".tox/x",
+		".mypy_cache/x",
+		".pytest_cache/x",
+		".ruff_cache/x",
+		"dist/app.js",
+		"build/app.js",
+		"target/debug/app",
+		"tmp/scratch.txt",
+		".tmp/scratch.txt",
+		"coverage/lcov.info",
+		".contextport/state.json",
+		"var/contextport.db",
+	} {
+		if !MandatoryDeny(rel) {
+			t.Fatalf("expected %s to be denied", rel)
+		}
+	}
+}
+
 func TestMandatoryDenyAllowsOrdinaryPaths(t *testing.T) {
 	if MandatoryDeny("README.md") {
 		t.Fatalf("expected README.md to be allowed")

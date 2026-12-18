@@ -1,6 +1,6 @@
 ---
 title: Decisions
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Decisions
@@ -44,6 +44,14 @@ Source text is `docs/decisions/`. This file is the index agents should update wh
 **Decision:** The content source is one local Git working tree. There is no GitHub token setting and no second mode that keeps GitHub reads. Agents use `Authorization: Bearer` on `/api/v1`. The HTML browser stays `/s/{token}/api/tree` and `/api/blob` for a `read` capability. `propose` applies only after loopback approval. `apply` can apply a validated change set without that approval, defaults to 1 hour, and maxes at 24 hours. The request body limit is 4 MiB. The remote agent never receives Git credentials or a Git write command.
 **Supersedes:** the GitHub-as-source requirements in ADR 0003 and ADR 0004. ADR 0006 stays.
 **Spec:** `docs/superpowers/specs/2026-12-16-local-workspace-design.md`
+
+## 2026-12-17 — Proposal gateway and workspace endpoints
+
+**Status:** Accepted (ADR 0008)
+**Context:** Several remote agents need to submit one multi-file change set to the same local workspace without GitHub, a shared token, or a pasted `CONTEXTPORT-FILE` block.
+**Decision:** An endpoint is a named capability with its own secret, permission set, and optional path prefixes. `POST /api/v1/proposals` stores a sealed change set and does not apply it. `propose` still needs loopback approval. `apply` stays explicit. The existing path policy, plus hard-deny of caches and generated trees, covers every endpoint. There is no MCP server.
+**Consequences:** Legacy empty permission columns keep the old `read`, `propose`, and `apply` scopes. New endpoints default to `read`.
+**Spec:** `docs/decisions/0008-proposal-gateway.md`
 
 ## 2026-12-17 — Chat link for propose and apply
 
