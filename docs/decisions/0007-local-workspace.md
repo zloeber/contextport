@@ -18,7 +18,7 @@ There is no GitHub content client and no GitHub token setting. GitHub Actions, r
 
 The loopback listener registers workspaces, mints and revokes capabilities, approves change sets, and keeps the tunnel routes. The guest listener serves static files, the read-only `/s/{token}/` browser, and bearer `/api/v1`. Login, dashboard, health, registration, and approval are absent from the guest listener.
 
-The HTML browser uses `/s/{token}/api/tree` and `/api/blob`. Only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is not registered.
+The HTML browser uses `/s/{token}/api/tree` and `/api/blob` for a `read` capability. A `propose` or `apply` capability opens `/s/{token}/` as instructions for a chat that cannot set an Authorization header, and that chat calls `/s/{token}/api/v1` with the token in the path. `/browse` stays read-only. Bearer `/api/v1` stays for agents that can set the header. `/api/commits` is not registered.
 
 Agents use `Authorization: Bearer` on `/api/v1` for read, change sets, validate, diff, and apply. The default scope is `read`. `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. `apply` defaults to 1 hour and maxes at 24 hours. Other scopes keep 1 hour, 8 hours, 24 hours, and 7 days.
 

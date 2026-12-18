@@ -79,7 +79,7 @@ After meaningful work, update the scaffold:
 
 ## Current state (2026-12-16)
 
-- Implemented: one local Git working tree (ADR 0007), loopback registration, bearer `/api/v1` for read, change sets, validate, diff, and apply, HTML `/s/{token}/` for a `read` capability, hashed capabilities (`read` default; `apply` defaults to 1 hour and maxes at 24 hours), secret scan gate, demo handbook as a temporary Git tree, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages (dark theme with a light switch, and Mermaid diagrams rendered in the browser), `install.sh`, optional `quick` and `named` Cloudflare tunnels (ADR 0006).
+- Implemented: one local Git working tree (ADR 0007), loopback registration, bearer `/api/v1` for read, change sets, validate, diff, and apply, HTML `/s/{token}/` for `read` plus a chat page for `propose` and `apply` whose `/s/{token}/api/v1` URLs carry the token, hashed capabilities (`read` default; `apply` defaults to 1 hour and maxes at 24 hours), secret scan gate, demo handbook as a temporary Git tree, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages (dark theme with a light switch, and Mermaid diagrams rendered in the browser), `install.sh`, optional `quick` and `named` Cloudflare tunnels (ADR 0006).
 - There is no GitHub content source and no GitHub token setting. The request body limit is 4 MiB. A capability for workspace A cannot read or apply a change set created under workspace B.
 - A loopback server without a tunnel is still invisible to ChatGPT and Claude. `cloudflared` must be on `PATH`. The container image does not include it.
 - Still ahead: snapshots, analysis, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token.

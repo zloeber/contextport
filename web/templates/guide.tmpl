@@ -14,7 +14,7 @@
       <p class="wordmark">ContextPort</p>
       <div>
         <h1>{{.Repo}}</h1>
-        <p>{{.Branch}} · read only · until {{.Expires}}</p>
+        <p>{{.Branch}} · {{if .CanChange}}{{.Scope}} · can change files{{else}}read only{{end}} · until {{.Expires}}</p>
       </div>
     </header>
     <article class="guide">
@@ -22,6 +22,7 @@
         <h2>What this is</h2>
         <p>{{.Intro}}</p>
       </section>
+      {{if not .CanChange}}
       <section>
         <h2>How to read</h2>
         <p>List the tree first. Open only the files the task needs.</p>
@@ -30,6 +31,32 @@
           <li><code>GET {{.BlobURL}}?path=</code> returns one file. Skip a response with <code>binary</code> or <code>too_large</code> set. <code>content</code> is omitted for those.</li>
         </ul>
       </section>
+      {{end}}
+      {{if .CanChange}}
+      <section>
+        <h2>How to read</h2>
+        <p>The file list is on this page. Open a link with web browsing. Do not use code execution. Do not open an /api/ URL.</p>
+        {{if .Files}}
+        <ul>
+          {{range .Files}}
+          <li><a href="{{.Href}}">{{.Path}}</a></li>
+          {{end}}
+        </ul>
+        {{if .FilesCut}}<p>The list stops at 400 files.</p>{{end}}
+        {{else}}
+        <p>This tree has no files.</p>
+        {{end}}
+      </section>
+      <section>
+        <h2>How to change files</h2>
+        <p>{{.ChangeNote}}</p>
+        <p>This chat cannot create the change set. Reply with one block per file, using the sha256 shown on that file's page. There is no delete and no patch.</p>
+        <pre class="prompt">CONTEXTPORT-FILE README.md sha256:&lt;64 hex characters&gt;
+the entire new file
+CONTEXTPORT-END</pre>
+        <p>For a new file, write <code>create</code> instead of <code>sha256:...</code>.</p>
+      </section>
+      {{end}}
       {{if not .TreeError}}
       <section>
         <h2>Where to start</h2>
@@ -65,7 +92,7 @@
       {{else}}
       <p>repository could not be read</p>
       {{end}}
-      <p><a href="{{.BrowseURL}}">File browser</a></p>
+      {{if not .CanChange}}<p><a href="{{.BrowseURL}}">File browser</a></p>{{end}}
     </article>
   </body>
 </html>

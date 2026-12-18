@@ -91,8 +91,8 @@ func (h *handler) setFlash(w http.ResponseWriter, r *http.Request, level, text s
 	if text == "" {
 		return
 	}
-	if len(text) > 240 {
-		text = text[:240]
+	if len(text) > 700 {
+		text = text[:700]
 	}
 	raw, err := json.Marshal(flashMessage{Level: level, Text: text})
 	if err != nil {

@@ -1,0 +1,26 @@
+{{define "file"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>{{.Path}} · ContextPort</title>
+    <link rel="icon" href="/static/favicon.svg" />
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body class="guest">
+    <header class="guest-bar">
+      <p class="wordmark">ContextPort</p>
+      <div>
+        <h1>{{.Path}}</h1>
+        <p>{{.Repo}} · sha256 {{.SHA}}</p>
+      </div>
+    </header>
+    <article class="guide">
+      <p>To propose a replacement, copy this sha256 into a CONTEXTPORT-FILE block. Open this page with web browsing. Do not use code execution.</p>
+      <pre class="prompt">{{.Content}}</pre>
+    </article>
+  </body>
+</html>
+{{end}}

@@ -59,14 +59,12 @@
           <button type="button" data-copy="{{.RevealURL}}">Copy link</button>
         </section>
         {{end}}
-        {{if .RevealBearer}}
+        {{if .RevealPrompt}}
         <section class="reveal" aria-label="New capability credential">
-          <h2>Copy this credential</h2>
-          <p>It is stored only as a hash. Reloading this page hides it. Send it on requests to the API base.</p>
-          <code id="reveal-bearer">{{.RevealBearer}}</code>
-          <p>API base</p>
-          <code id="reveal-api">{{.RevealAPI}}</code>
-          <button type="button" data-copy="{{.RevealBearer}}">Copy credential</button>
+          <h2>Copy this into the chat</h2>
+          <p>It is stored only as a hash. Reloading this page hides it. Paste this block so the chat knows it can change files.</p>
+          <pre id="reveal-prompt" class="prompt">{{.RevealPrompt}}</pre>
+          <button type="button" data-copy-from="reveal-prompt">Copy for chat</button>
         </section>
         {{end}}
 
@@ -101,10 +99,12 @@
               <p class="rules"><span>Allow</span> {{if .Allow}}{{.Allow}}{{else}}everything else{{end}}</p>
               <p class="rules"><span>Deny</span> {{if .Deny}}{{.Deny}}{{else}}nothing{{end}}</p>
               {{if .Findings}}
+              <p class="hint">High-risk paths</p>
               <ul class="findings">
                 {{range .Findings}}
-                <li class="sev sev-{{.Severity}}"><strong>{{.Severity}}</strong> {{.Path}} <span>{{.Rule}}</span></li>
+                <li class="sev sev-{{.Severity}}"><code>{{.Path}}</code> <span>{{.Rule}}</span></li>
                 {{end}}
+                {{if .MoreFindings}}<li class="sev sev-high">and {{.MoreFindings}} more</li>{{end}}
               </ul>
               {{end}}
               <div class="row-actions">
@@ -154,6 +154,24 @@
                 </select>
               </label>
               {{if .HasRepos}}<button type="submit">Create link</button>{{end}}
+            </form>
+            <form class="card form-grid" method="post" action="/proposals" data-once="proposal">
+              <input type="hidden" name="csrf" value="{{.CSRF}}" />
+              <h3>Stage a chat reply</h3>
+              <p class="hint">Paste the CONTEXTPORT-FILE blocks from the chat. This creates a change set and does not modify the workspace yet.</p>
+              {{if .HasRepos}}
+              <label>Workspace
+                <select name="workspace_id">
+                  {{range .Repos}}<option value="{{.ID}}">{{.Label}}{{if .Branch}} · {{.Branch}}{{end}}</option>{{end}}
+                </select>
+              </label>
+              <label>Reply
+                <textarea name="proposal" rows="8"></textarea>
+              </label>
+              <button type="submit">Stage proposal</button>
+              {{else}}
+              <p class="empty">Add a workspace before staging a reply.</p>
+              {{end}}
             </form>
             {{range .Pubs}}
             <article class="card">

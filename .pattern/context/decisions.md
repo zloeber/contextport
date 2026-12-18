@@ -45,6 +45,13 @@ Source text is `docs/decisions/`. This file is the index agents should update wh
 **Supersedes:** the GitHub-as-source requirements in ADR 0003 and ADR 0004. ADR 0006 stays.
 **Spec:** `docs/superpowers/specs/2026-12-16-local-workspace-design.md`
 
+## 2026-12-17 — Chat link for propose and apply
+
+**Status:** Accepted. Narrows the `/s/` rule in ADR 0007.
+**Context:** A normal ChatGPT session can open a URL. It cannot send `Authorization: Bearer`, so a propose credential looked like an API it had no tool for.
+**Decision:** `GET /s/{token}/` for `propose` and `apply` is an HTML page a browser can read. The file list and each file are HTML links, not a JSON API. A chat that cannot send requests replies with `CONTEXTPORT-FILE` blocks, and the operator stages that reply. Bearer `/api/v1` stays for agents that can set a header. `/browse` stays `read` only. Logs still redact `/s/{token}/`.
+**Consequences:** A write capability pasted as a URL is usable by a chat that can only open pages. Treat that URL as the secret.
+
 ## Template
 
 **Status:** Accepted | Superseded | Proposed

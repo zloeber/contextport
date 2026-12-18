@@ -40,7 +40,7 @@ sequenceDiagram
 
 A missing, expired, or revoked capability is HTTP 404. A change set that belongs to another workspace is HTTP 404. Stop. Do not ask for a GitHub token, do not retry against `api.github.com`, and do not ask for Git credentials. A 404 on `/api/v1/blob` with a working capability means that path was filtered or is not in this workspace.
 
-The HTML browser still uses `/s/{token}/api/tree` and `/api/blob`. Only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is gone. Use the bearer `/api/v1` routes instead.
+A `read` link is `/s/{token}/`. Its browser still uses `/s/{token}/api/tree` and `/api/blob`. A `propose` or `apply` link is also `/s/{token}/`. A chat that can only browse should open that page and the HTML file links on it, then reply with the `CONTEXTPORT-FILE` blocks the page shows. It cannot create the change set. The operator pastes that reply into ContextPort. Do not use code execution and do not call `/api/` from that chat. `/browse` is read-only. `/api/commits` is gone. Agents that can set a header may still use `Authorization: Bearer` on `/api/v1`.
 
 ## Read
 

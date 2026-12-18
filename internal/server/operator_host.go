@@ -17,12 +17,9 @@ func withOperatorHost(listenAddr, operatorToken string, next http.Handler) http.
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		if stateChanging(r.Method) {
-			origin := r.Header.Get("Origin")
-			if origin != "" && !sameLoopbackOrigin(origin, listenAddr) {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
+		if stateChanging(r.Method) && !operatorOriginOK(r, listenAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -70,9 +67,26 @@ func loopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+func operatorOriginOK(r *http.Request, listen string) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	// Browsers set this and do not let a page spoof it. A same-origin form
+	// post from the dashboard is the operator clicking Add or Remove.
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return true
+	}
+	return sameLoopbackOrigin(origin, listen)
+}
+
 func sameLoopbackOrigin(origin, listen string) bool {
 	parsed, err := url.Parse(origin)
-	if err != nil || parsed.Scheme != "http" || parsed.Host == "" {
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return false
 	}
 	if parsed.Path != "" && parsed.Path != "/" {

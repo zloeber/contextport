@@ -117,6 +117,43 @@ func TestRegisterLocalDirectoryReusesRow(t *testing.T) {
 	}
 }
 
+func TestScanNamesHighRiskPaths(t *testing.T) {
+	cfg := config.Default()
+	cfg.Demo = false
+	st, handler := openDashboard(t, cfg, io.Discard)
+	dir := initWorkspaceRepo(t)
+	writeWorkspaceFile(t, filepath.Join(dir, "notes", "token.txt"), "ghp_exampleexampleexample\n")
+	cookie, csrf := dashboardSession(t, handler)
+	registered := postOperator(t, handler, "/workspaces", cookie, url.Values{
+		"csrf":      {csrf},
+		"directory": {dir},
+		"deny":      {""},
+	})
+	if registered.Code != http.StatusSeeOther {
+		t.Fatalf("register status = %d", registered.Code)
+	}
+	rows, err := st.ListWorkspaces(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("workspaces = %d", len(rows))
+	}
+	scanned := postOperator(t, handler, "/repos/"+rows[0].ID+"/scan", cookie, url.Values{
+		"csrf": {csrf},
+	})
+	page := dashboardAfter(t, handler, cookie, scanned)
+	if !strings.Contains(page, "High-risk paths") || !strings.Contains(page, ".env") || !strings.Contains(page, "notes/token.txt") {
+		t.Fatalf("scan summary = %s", page)
+	}
+	if !strings.Contains(page, "Scan found high-risk files") {
+		t.Fatalf("banner omitted the path summary: %s", page)
+	}
+	if strings.Contains(page, "SECRET=1") || strings.Contains(page, "ghp_exampleexampleexample") {
+		t.Fatal("scan summary included file contents")
+	}
+}
+
 func TestRegisterWorkspaceRequiresCSRF(t *testing.T) {
 	cfg := config.Default()
 	cfg.Demo = false
@@ -517,11 +554,17 @@ func TestWriteScopeRevealOmitsGuestURL(t *testing.T) {
 			t.Fatalf("%s status = %d", scope, posted.Code)
 		}
 		body := dashboardAfter(t, handler, cookie, posted)
-		if strings.Contains(body, "/s/") {
-			t.Fatalf("%s html contains a /s/ url: %s", scope, body)
-		}
-		if !strings.Contains(body, "Authorization: Bearer ") || !strings.Contains(body, "/api/v1") {
+		if !strings.Contains(body, "/s/") || strings.Contains(body, "Authorization: Bearer ") {
 			t.Fatalf("%s reveal = %s", scope, body)
+		}
+		if !strings.Contains(body, "you may change files") || !strings.Contains(body, "no ContextPort tool") || !strings.Contains(body, "Copy for chat") {
+			t.Fatalf("%s prompt missing change instructions: %s", scope, body)
+		}
+		if scope == "propose" && !strings.Contains(body, "approve that change set on the local dashboard") {
+			t.Fatalf("propose prompt = %s", body)
+		}
+		if scope == "apply" && !strings.Contains(body, "does not wait for dashboard approval") {
+			t.Fatalf("apply prompt = %s", body)
 		}
 		page = body
 	}
@@ -534,6 +577,110 @@ func TestWriteScopeRevealOmitsGuestURL(t *testing.T) {
 	body := dashboardAfter(t, handler, cookie, posted)
 	if !strings.Contains(body, "/s/") {
 		t.Fatalf("read reveal missing /s/ url: %s", body)
+	}
+}
+
+func TestStageChatProposal(t *testing.T) {
+	cfg := config.Default()
+	cfg.Demo = false
+	cfg.Storage.DataDir = t.TempDir()
+	cfg.Storage.DatabasePath = filepath.Join(cfg.Storage.DataDir, "contextport.db")
+	st, handler := openDashboard(t, cfg, io.Discard)
+	dir := initWorkspaceRepo(t)
+	cookie, csrf := dashboardSession(t, handler)
+	registered := postOperator(t, handler, "/workspaces", cookie, url.Values{
+		"csrf":      {csrf},
+		"directory": {dir},
+		"deny":      {filter.DefaultDeny},
+	})
+	if registered.Code != http.StatusSeeOther {
+		t.Fatalf("register status = %d", registered.Code)
+	}
+	rows, err := st.ListWorkspaces(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("workspaces = %d", len(rows))
+	}
+	now := time.Now().UTC()
+	_, hash, prefix, err := capability.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateCapability(t.Context(), rows[0].ID, hash, prefix, "propose", now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	sum := hashBytes(t, []byte("hello\n"))
+	proposal := "CONTEXTPORT-FILE README.md sha256:" + sum + "\nhello world\nCONTEXTPORT-END\n"
+	posted := postOperator(t, handler, "/proposals", cookie, url.Values{
+		"csrf":         {csrf},
+		"workspace_id": {rows[0].ID},
+		"proposal":     {proposal},
+	})
+	page := dashboardAfter(t, handler, cookie, posted)
+	if !strings.Contains(page, "Staged the chat reply") {
+		t.Fatalf("stage page = %s", page)
+	}
+	changes, err := st.ListChangesets(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 1 || changes[0].WorkspaceID != rows[0].ID {
+		t.Fatalf("changesets = %+v", changes)
+	}
+	files, err := st.ListChangesetFiles(t.Context(), changes[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Path != "README.md" || files[0].Operation != "replace" {
+		t.Fatalf("files = %+v", files)
+	}
+	if string(readRepoFileHTTP(t, dir, "README.md")) != "hello\n" {
+		t.Fatal("staging wrote the workspace")
+	}
+}
+
+func TestRevokedPublicationIsHidden(t *testing.T) {
+	cfg := config.Default()
+	cfg.Demo = false
+	st, handler := openDashboard(t, cfg, io.Discard)
+	dir := initWorkspaceRepo(t)
+	cookie, csrf := dashboardSession(t, handler)
+	registered := postOperator(t, handler, "/workspaces", cookie, url.Values{
+		"csrf":      {csrf},
+		"directory": {dir},
+		"deny":      {filter.DefaultDeny},
+	})
+	if registered.Code != http.StatusSeeOther {
+		t.Fatalf("register status = %d", registered.Code)
+	}
+	rows, err := st.ListWorkspaces(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("workspaces = %d", len(rows))
+	}
+	now := time.Now().UTC()
+	_, hash, prefix, err := capability.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := st.CreateCapability(t.Context(), rows[0].ID, hash, prefix, "read", now.Add(time.Hour), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := getOperator(t, handler, cookie)
+	if !strings.Contains(shown, prefix) {
+		t.Fatalf("active publication missing: %s", shown)
+	}
+	if err := st.RevokeCapability(t.Context(), grant.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	hidden := getOperator(t, handler, cookie)
+	if strings.Contains(hidden, prefix) {
+		t.Fatalf("revoked publication still shown: %s", hidden)
 	}
 }
 

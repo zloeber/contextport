@@ -34,7 +34,7 @@ sequenceDiagram
 
 The operator points ContextPort at a local Git working tree with `CONTEXTPORT_WORKSPACE` or the dashboard. A remote agent sends `Authorization: Bearer` on `/api/v1` for read, change sets, validate, diff, and apply.
 
-The HTML browser still uses `/s/{token}/api/tree` and `/api/blob`. Only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is gone.
+The HTML browser still uses `/s/{token}/api/tree` and `/api/blob` for a `read` capability. A `propose` or `apply` capability opens `/s/{token}/` as a page a chat can follow, and calls `/s/{token}/api/v1` with the token in the path. `/browse` stays read-only. `/api/commits` is gone.
 
 `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. The default scope is `read`.
 

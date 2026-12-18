@@ -20,11 +20,11 @@
 
 ## Mitigations
 
-- Two listeners. The guest mux serves `/static/`, `/s/{token}/` for a `read` capability, and bearer `/api/v1`. `/`, `/login`, `/healthz`, `/readyz`, `/repos`, `/workspaces`, and `/changesets/{id}/approve` stay on the loopback operator listener.
+- Two listeners. The guest mux serves `/static/`, `/s/{token}/` for a `read`, `propose`, or `apply` capability, and bearer `/api/v1`. `/browse` is `read` only. `/`, `/login`, `/healthz`, `/readyz`, `/repos`, `/workspaces`, and `/changesets/{id}/approve` stay on the loopback operator listener.
 - A capability is bound to one workspace. A change set created under another workspace is HTTP 404. The response does not include that workspace's files.
 - Default scope is `read`. `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval, defaults to 1 hour, and maxes at 24 hours.
 - Path policy runs on every read and write: clean, mandatory deny, gitignore, operator globs, symlink containment, size, binary rejection, and secret scan. A high-severity finding blocks the read and the staged write.
-- The HTML browser uses `/s/{token}/api/tree` and `/api/blob`. `propose` and `apply` on `/s/` are 404. `/api/commits` is not registered.
+- The HTML browser uses `/s/{token}/api/tree` and `/api/blob` for `read`. A `propose` or `apply` page lists `/s/{token}/api/v1` URLs so a chat can call them without an Authorization header. The path is redacted in logs. `/browse` stays `read` only. `/api/commits` is not registered.
 - Capabilities are 32 cryptographically random bytes, shown once, revocable, and expiring. Logs do not include the raw secret, the operator token, or an absolute workspace path.
 - Security headers on all HTTP responses. Request body size limiting. JSON `log/slog` only.
 - Loopback is the default bind. Any other bind, including the container image, requires `CONTEXTPORT_OPERATOR_TOKEN`. Operator forms use a session cookie and a CSRF token.

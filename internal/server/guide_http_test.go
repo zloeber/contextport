@@ -106,8 +106,20 @@ func TestReadCapabilityServesLocalGuide(t *testing.T) {
 		}
 		page := httptest.NewRecorder()
 		handler.ServeHTTP(page, newOperatorRequest(http.MethodGet, "/s/"+token+"/", nil))
-		if page.Code != http.StatusNotFound {
+		if page.Code != http.StatusOK {
 			t.Fatalf("%s guide status = %d", scope, page.Code)
+		}
+		guide := page.Body.String()
+		if !strings.Contains(guide, "/file?path=") || !strings.Contains(guide, "CONTEXTPORT-FILE") || !strings.Contains(guide, "you may change files") {
+			t.Fatalf("%s guide = %s", scope, guide)
+		}
+		if strings.Contains(guide, "/api/v1/") || strings.Contains(guide, "File browser") || strings.Contains(guide, "Authorization: Bearer") {
+			t.Fatalf("%s guide offered an API, the browser, or a header: %s", scope, guide)
+		}
+		file := httptest.NewRecorder()
+		handler.ServeHTTP(file, newOperatorRequest(http.MethodGet, "/s/"+token+"/file?path=README.md", nil))
+		if file.Code != http.StatusOK || !strings.Contains(file.Body.String(), "ContextPort handbook") || !strings.Contains(file.Body.String(), "sha256") {
+			t.Fatalf("%s file page = %d %s", scope, file.Code, file.Body.String())
 		}
 		browse := httptest.NewRecorder()
 		handler.ServeHTTP(browse, newOperatorRequest(http.MethodGet, "/s/"+token+"/browse", nil))

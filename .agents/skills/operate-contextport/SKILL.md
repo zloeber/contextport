@@ -44,7 +44,7 @@ sequenceDiagram
     Note over ContextPort,Agent: Expiry or revoke makes the same capability fail
 ```
 
-Give the remote agent an `Authorization: Bearer` token for `/api/v1`. That API is how the agent reads, opens a change set, validates, diffs, and applies. The HTML browser still uses `/s/{token}/api/tree` and `/api/blob`, and only a `read` capability can open `/s/{token}/`. `propose` and `apply` on `/s/` are 404. `/api/commits` is gone.
+For a chat that can only open links, copy the `/s/{token}/` URL. A `read` URL is the reading guide. A `propose` or `apply` URL lists the files as HTML links and tells the chat to reply with `CONTEXTPORT-FILE` blocks. Paste that reply into Stage a chat reply. The chat cannot call the API. `/browse` stays read-only. An agent that can set a header can still use `Authorization: Bearer` on `/api/v1`. `/api/commits` is gone.
 
 `propose` applies only after a loopback operator approval. `apply` can apply a validated change set without that approval. The request body limit is 4 MiB (`CONTEXTPORT_MAX_REQUEST_BYTES` / `MaxRequestBytes`). The remote agent never receives Git credentials or a Git write command.
 

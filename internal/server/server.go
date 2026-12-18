@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/zloeber/contextport/internal/config"
@@ -36,6 +38,8 @@ type handler struct {
 	limit    *limiter
 	tunnel   *tunnel.Controller
 	links    linkGate
+	scansMu  sync.Mutex
+	scans    map[string]scanReport
 }
 
 func NewHandler(cfg config.Config, logger *slog.Logger, version string, deps Dependencies) http.Handler {
@@ -56,6 +60,7 @@ func (h *handler) operatorHandler() http.Handler {
 	mux.HandleFunc("POST /repos/{id}/scan", h.scanRepo)
 	mux.HandleFunc("POST /repos/{id}/delete", h.deleteRepo)
 	mux.HandleFunc("POST /publications", h.createPublication)
+	mux.HandleFunc("POST /proposals", h.stageProposal)
 	mux.HandleFunc("POST /publications/{id}/revoke", h.revoke)
 	if h.cfg.Tunnel.Mode != config.TunnelOff {
 		mux.HandleFunc("POST /tunnel/start", h.tunnelStart)
@@ -109,6 +114,31 @@ func registerGuest(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("GET /s/{token}/browse/", h.guestPage)
 	mux.HandleFunc("GET /s/{token}/api/tree", h.guestTree)
 	mux.HandleFunc("GET /s/{token}/api/blob", h.guestBlob)
+	mux.HandleFunc("GET /s/{token}/file", h.guestFile)
+	mux.HandleFunc("GET /s/{token}/api/v1/workspace", h.withPathToken(h.workspaceGet))
+	mux.HandleFunc("GET /s/{token}/api/v1/tree", h.withPathToken(h.workspaceTree))
+	mux.HandleFunc("GET /s/{token}/api/v1/blob", h.withPathToken(h.workspaceBlob))
+	mux.HandleFunc("GET /s/{token}/api/v1/search", h.withPathToken(h.workspaceSearch))
+	mux.HandleFunc("GET /s/{token}/api/v1/status", h.withPathToken(h.workspaceStatus))
+	mux.HandleFunc("POST /s/{token}/api/v1/changesets", h.withPathToken(h.changesetCreate))
+	mux.HandleFunc("PUT /s/{token}/api/v1/changesets/{id}/files", h.withPathToken(h.changesetPutFile))
+	mux.HandleFunc("POST /s/{token}/api/v1/changesets/{id}/validate", h.withPathToken(h.changesetValidate))
+	mux.HandleFunc("GET /s/{token}/api/v1/changesets/{id}/diff", h.withPathToken(h.changesetDiff))
+	mux.HandleFunc("POST /s/{token}/api/v1/changesets/{id}/apply", h.withPathToken(h.changesetApply))
+	mux.HandleFunc("DELETE /s/{token}/api/v1/changesets/{id}", h.withPathToken(h.changesetDelete))
+}
+
+// withPathToken lets a chat call the API by opening URLs. The token stays in the path.
+func (h *handler) withPathToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token := r.PathValue("token")
+		if token == "" || strings.ContainsAny(token, " \t") {
+			http.NotFound(w, r)
+			return
+		}
+		r.Header.Set("Authorization", "Bearer "+token)
+		next(w, r)
+	}
 }
 
 func wrap(cfg config.Config, logger *slog.Logger, mux http.Handler) http.Handler {

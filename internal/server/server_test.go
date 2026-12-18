@@ -80,6 +80,26 @@ func TestOperatorRejectsReboundHost(t *testing.T) {
 		t.Fatalf("missing origin was rejected")
 	}
 
+	for _, origin := range []string{"https://127.0.0.1:8080", "https://localhost:8080"} {
+		secure := newOperatorRequest(http.MethodPost, "/logout", strings.NewReader(""))
+		secure.Header.Set("Origin", origin)
+		secure.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec = httptest.NewRecorder()
+		operator.ServeHTTP(rec, secure)
+		if rec.Code == http.StatusForbidden {
+			t.Fatalf("origin %s was rejected", origin)
+		}
+	}
+
+	cross := newOperatorRequest(http.MethodPost, "/logout", strings.NewReader(""))
+	cross.Header.Set("Origin", "https://contextport.example")
+	cross.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec = httptest.NewRecorder()
+	operator.ServeHTTP(rec, cross)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site origin status = %d", rec.Code)
+	}
+
 	guestStatic := httptest.NewRequest(http.MethodGet, "/static/favicon.svg", nil)
 	guestStatic.Host = "tunnel.example.com"
 	rec = httptest.NewRecorder()
