@@ -122,6 +122,13 @@ func (s *Stager) Apply(ctx context.Context, ws store.Workspace, id, scope string
 	if err != nil {
 		return Result{}, err
 	}
+	if cs.Kind == "proposal" {
+		actor, err := s.activeProposalActor(ctx, cs.CapabilityID)
+		if err != nil {
+			return Result{}, err
+		}
+		scope = actor.Scope
+	}
 	if err := allowApply(cs, scope); err != nil {
 		return Result{}, err
 	}

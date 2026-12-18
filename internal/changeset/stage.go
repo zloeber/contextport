@@ -28,6 +28,8 @@ import (
 const (
 	defaultTTL = 24 * time.Hour
 	maxTTL     = 7 * 24 * time.Hour
+	// MaxProposalFiles is the most files one proposal payload may contain.
+	MaxProposalFiles = 20
 	// loadCap bounds how much of an existing file is held for a diff.
 	loadCap = 32 << 20
 )
@@ -45,6 +47,8 @@ type Stager struct {
 	DataDir                string
 	Now                    func() time.Time
 	AllowVCSMetadataWrites bool
+	// ActorID, when set, confines staging and apply to that capability's change sets.
+	ActorID string
 }
 
 // File is one staged create or replace.
@@ -131,6 +135,15 @@ func (s *Stager) stageUnlocked(ctx context.Context, ws store.Workspace, id strin
 	if err != nil {
 		return err
 	}
+	if cs.Sealed {
+		return ErrInvalid
+	}
+	if rejectedClientPath(file.Path) {
+		return &Rejection{Code: "clean"}
+	}
+	if err := s.rejectPrefix(ctx, cs.CapabilityID, file.Path); err != nil {
+		return err
+	}
 	checked, err := s.inspect(ws, file, false)
 	if err != nil {
 		return err
@@ -184,6 +197,9 @@ func (s *Stager) validateUnlocked(ctx context.Context, ws store.Workspace, id st
 		return err
 	}
 	for _, file := range files {
+		if err := s.rejectPrefix(ctx, cs.CapabilityID, file.Path); err != nil {
+			return err
+		}
 		content, err := readStaged(dir, file.Path)
 		if err != nil {
 			return err
@@ -287,6 +303,9 @@ func (s *Stager) changeset(ctx context.Context, workspaceID, id string) (store.C
 	if !cs.ExpiresAt.After(s.now()) {
 		return store.Changeset{}, store.ErrNotFound
 	}
+	if s.ActorID != "" && cs.CapabilityID != s.ActorID {
+		return store.Changeset{}, store.ErrNotFound
+	}
 	return cs, nil
 }
 
@@ -312,6 +331,9 @@ type inspected struct {
 // UTF-8, size, and high-severity content scanning. checkHash compares a
 // replace base_sha256 with the current bytes.
 func (s *Stager) inspect(ws store.Workspace, file File, checkHash bool) (inspected, error) {
+	if rejectedClientPath(file.Path) {
+		return inspected{}, &Rejection{Code: "clean"}
+	}
 	if file.Operation != "create" && file.Operation != "replace" {
 		return inspected{}, ErrInvalid
 	}
@@ -335,6 +357,9 @@ func (s *Stager) inspect(ws store.Workspace, file File, checkHash bool) (inspect
 	root, err := policy.Open(ws.RootPath)
 	if err != nil {
 		return inspected{}, errors.New("workspace unavailable")
+	}
+	if symlinkAncestor(root, rel) {
+		return inspected{}, &Rejection{Code: "symlink", Path: rel}
 	}
 	ignored, err := gitIgnored(root, rel, ws.HonorGitignore, ws.MaxFileBytes)
 	if err != nil {
@@ -431,6 +456,34 @@ func highSeverity(rel string, content []byte) bool {
 
 func rejectedText(content []byte) bool {
 	return bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content)
+}
+
+// symlinkAncestor rejects a write whose parent is reached through a symlink.
+// The final path element is checked separately so a missing file can still be created.
+func symlinkAncestor(root *policy.Root, rel string) bool {
+	parts := strings.Split(rel, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	current := root.Path()
+	for _, elem := range parts[:len(parts)-1] {
+		if elem == "" || elem == "." {
+			continue
+		}
+		next := filepath.Join(current, elem)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+		if !info.IsDir() {
+			return true
+		}
+		current = next
+	}
+	return false
 }
 
 func unsafePath(rel string) bool {

@@ -67,6 +67,10 @@ func (h *handler) operatorHandler() http.Handler {
 		mux.HandleFunc("POST /tunnel/stop", h.tunnelStop)
 	}
 	mux.HandleFunc("POST /changesets/{id}/approve", h.changesetApprove)
+	mux.HandleFunc("POST /changesets/{id}/discard", h.changesetDiscard)
+	mux.HandleFunc("POST /endpoints", h.createEndpoint)
+	mux.HandleFunc("POST /endpoints/{id}/rotate", h.rotateEndpoint)
+	mux.HandleFunc("POST /endpoints/{id}/permissions", h.updateEndpoint)
 	registerGuest(mux, h)
 	registerWorkspaceAPI(mux, h)
 	return wrap(h.cfg, h.logger, withOperatorHost(h.cfg.Server.ListenAddr, h.cfg.OperatorToken, mux))
@@ -126,6 +130,12 @@ func registerGuest(mux *http.ServeMux, h *handler) {
 	mux.HandleFunc("GET /s/{token}/api/v1/changesets/{id}/diff", h.withPathToken(h.changesetDiff))
 	mux.HandleFunc("POST /s/{token}/api/v1/changesets/{id}/apply", h.withPathToken(h.changesetApply))
 	mux.HandleFunc("DELETE /s/{token}/api/v1/changesets/{id}", h.withPathToken(h.changesetDelete))
+	mux.HandleFunc("POST /s/{token}/api/v1/proposals", h.withPathToken(h.proposalCreate))
+	mux.HandleFunc("GET /s/{token}/api/v1/proposals", h.withPathToken(h.proposalList))
+	mux.HandleFunc("GET /s/{token}/api/v1/proposals/{id}", h.withPathToken(h.proposalInspect))
+	mux.HandleFunc("GET /s/{token}/api/v1/proposals/{id}/status", h.withPathToken(h.proposalStatus))
+	mux.HandleFunc("POST /s/{token}/api/v1/proposals/{id}/validate", h.withPathToken(h.proposalValidate))
+	mux.HandleFunc("POST /s/{token}/api/v1/proposals/{id}/apply", h.withPathToken(h.proposalApply))
 }
 
 // withPathToken lets a chat call the API by opening URLs. The token stays in the path.

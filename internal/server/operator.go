@@ -38,12 +38,23 @@ type repoView struct {
 }
 
 type pubView struct {
-	ID      string
-	Label   string
-	Prefix  string
-	Scope   string
-	Expires string
-	Status  string
+	ID          string
+	Label       string
+	Workspace   string
+	Prefix      string
+	Scope       string
+	Permissions string
+	Paths       string
+	PathInput   string
+	Expires     string
+	Status      string
+	LastUsed    string
+	Description string
+	CanRead     bool
+	CanPropose  bool
+	CanInspect  bool
+	CanApply    bool
+	InspectAll  bool
 }
 
 type changeFileView struct {
@@ -55,10 +66,14 @@ type changeFileView struct {
 type changeView struct {
 	ID            string
 	Label         string
+	Title         string
+	Endpoint      string
 	Status        string
 	NeedsApproval bool
+	CanDiscard    bool
 	Digest        string
 	Files         []changeFileView
+	Conflicts     []string
 }
 
 type auditView struct {
@@ -213,6 +228,7 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	names := map[string]string{}
+	capNames := map[string]string{}
 	byID := map[string]store.Workspace{}
 	for _, ws := range workspaces {
 		view := toRepoView(r, ws)
@@ -226,6 +242,11 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		byID[ws.ID] = ws
 	}
 	for _, grant := range caps {
+		endpoint := grant.DisplayName
+		if endpoint == "" {
+			endpoint = grant.TokenPrefix
+		}
+		capNames[grant.ID] = endpoint
 		if grant.Status(now) == "revoked" {
 			continue
 		}
@@ -237,9 +258,19 @@ func (h *handler) dashboard(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		view := changeView{
-			ID:     cs.ID,
-			Label:  label,
-			Status: cs.Status,
+			ID:         cs.ID,
+			Label:      label,
+			Title:      cs.Title,
+			Endpoint:   capNames[cs.CapabilityID],
+			Status:     cs.Status,
+			CanDiscard: cs.AppliedAt == nil && cs.Status != "applied",
+		}
+		if cs.Kind == "proposal" && cs.Sealed {
+			if overlaps, err := h.store.ListOverlaps(r.Context(), cs.WorkspaceID, cs.ID); err == nil {
+				for _, item := range overlaps {
+					view.Conflicts = append(view.Conflicts, item.Path+" · "+item.ProposalID)
+				}
+			}
 		}
 		if cs.ApprovedAt == nil && cs.AppliedAt == nil && cs.Status != "applied" {
 			if ws, ok := byID[cs.WorkspaceID]; ok {
@@ -613,13 +644,36 @@ func toRepoView(r *http.Request, ws store.Workspace) repoView {
 }
 
 func toPubView(grant store.Capability, label string, now time.Time) pubView {
+	name := grant.DisplayName
+	if name == "" {
+		name = label
+	}
+	last := "never"
+	if grant.LastUsedAt != nil {
+		last = grant.LastUsedAt.Format("02 Jan 15:04 UTC")
+	}
+	paths := grant.PathPrefixes
+	if paths == "" {
+		paths = "entire permitted workspace"
+	}
 	return pubView{
-		ID:      grant.ID,
-		Label:   label,
-		Prefix:  grant.TokenPrefix,
-		Scope:   grant.Scope,
-		Expires: grant.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
-		Status:  grant.Status(now),
+		ID:          grant.ID,
+		Label:       name,
+		Workspace:   label,
+		Prefix:      grant.TokenPrefix,
+		Scope:       grant.Scope,
+		Permissions: strings.Join(grant.PermissionList(), ", "),
+		Paths:       paths,
+		PathInput:   grant.PathPrefixes,
+		Expires:     grant.ExpiresAt.Format("02 Jan 2006 15:04 UTC"),
+		Status:      grant.Status(now),
+		LastUsed:    last,
+		Description: grant.Description,
+		CanRead:     grant.Allows("read"),
+		CanPropose:  grant.Allows("propose"),
+		CanInspect:  grant.Allows("inspect_proposals"),
+		CanApply:    grant.Allows("apply"),
+		InspectAll:  grant.InspectAll,
 	}
 }
 

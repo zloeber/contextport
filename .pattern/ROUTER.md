@@ -71,15 +71,16 @@ After meaningful work, update the scaffold:
 | Add or change `CONTEXTPORT_*` config | `.pattern/patterns/add-config-setting.md` |
 | Path filter, secret scan, guest browser, session, or tunnel | `.pattern/patterns/reuse-gh-relay.md` |
 | Local workspace read, change set, or capability scope | `docs/decisions/0007-local-workspace.md` |
+| Named endpoint, multi-file proposal, or proposal permissions | `docs/decisions/0008-proposal-gateway.md` |
 | Prove a change | `.pattern/patterns/run-quality-gate.md` |
 | Understand what exists vs what is planned | `.pattern/context/architecture.md` |
 | Decide whether to reuse or invent | `.pattern/context/decisions.md` |
 | Implement the Cloudflare tunnel | `docs/superpowers/specs/2026-12-14-cloudflare-tunnel-design.md` |
 | Guest reading guide at the copied URL | `docs/superpowers/specs/2026-12-16-guest-guide-design.md` |
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
-- Implemented: one local Git working tree (ADR 0007), loopback registration, bearer `/api/v1` for read, change sets, validate, diff, and apply, HTML `/s/{token}/` for `read` plus a chat page for `propose` and `apply` whose `/s/{token}/api/v1` URLs carry the token, hashed capabilities (`read` default; `apply` defaults to 1 hour and maxes at 24 hours), secret scan gate, demo handbook as a temporary Git tree, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages (dark theme with a light switch, and Mermaid diagrams rendered in the browser), `install.sh`, optional `quick` and `named` Cloudflare tunnels (ADR 0006).
+- Implemented: one local Git working tree (ADR 0007), loopback registration, bearer `/api/v1` for read, change sets, sealed proposals, validate, diff, and apply, named endpoints with separate secrets and permissions (ADR 0008), HTML `/s/{token}/` for `read` plus a chat page for `propose` and `apply` whose `/s/{token}/api/v1` URLs carry the token, hashed capabilities (`read` default; `apply` defaults to 1 hour and maxes at 24 hours), secret scan gate, demo handbook as a temporary Git tree, SQLite, multi-arch build, GHCR image and semantic-release binaries on `main`, GitHub Pages (dark theme with a light switch, and Mermaid diagrams rendered in the browser), `install.sh`, optional `quick` and `named` Cloudflare tunnels (ADR 0006). There is no MCP server.
 - There is no GitHub content source and no GitHub token setting. The request body limit is 4 MiB. A capability for workspace A cannot read or apply a change set created under workspace B.
 - A loopback server without a tunnel is still invisible to ChatGPT and Claude. `cloudflared` must be on `PATH`. The container image does not include it.
 - Still ahead: snapshots, analysis, one-time (burn-after-read) guest access, dashboard auth beyond a single operator token.

@@ -37,7 +37,7 @@ func TestMigrationCreatesWorkspaceSchemaOnce(t *testing.T) {
 		t.Fatal("GitHub tables still exist after migration")
 	}
 	assertSchemaMigrationsColumns(t, st.db)
-	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+	if versions := migrationVersions(t, st.db); len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
 		t.Fatalf("versions = %v", versions)
 	}
 	if err := st.Close(); err != nil {
@@ -45,7 +45,7 @@ func TestMigrationCreatesWorkspaceSchemaOnce(t *testing.T) {
 	}
 
 	st = openAt(t, path)
-	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+	if versions := migrationVersions(t, st.db); len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
 		t.Fatalf("second open versions = %v", versions)
 	}
 	var count int
@@ -93,7 +93,7 @@ func TestMigrationUpgradesExistingBaseline(t *testing.T) {
 		t.Fatal("upgrade left GitHub tables in place")
 	}
 	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files", "audit_events")
-	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+	if versions := migrationVersions(t, st.db); len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
 		t.Fatalf("versions = %v", versions)
 	}
 }
@@ -106,7 +106,7 @@ func TestMigrationDropsGitHubTables(t *testing.T) {
 		t.Fatal("repositories or publications still exist")
 	}
 	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files", "audit_events")
-	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+	if versions := migrationVersions(t, st.db); len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
 		t.Fatalf("versions = %v", versions)
 	}
 	body, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0003_drop_github.sql"))
@@ -123,6 +123,13 @@ func TestMigrationDropsGitHubTables(t *testing.T) {
 	if string(body4) != migration0004 {
 		t.Fatal("migrations/0004_approval_audit.sql drifted from the embedded migration")
 	}
+	body5, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0005_endpoints.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body5) != migration0005 {
+		t.Fatal("migrations/0005_endpoints.sql drifted from the embedded migration")
+	}
 	sqlText := strings.ToLower(string(body))
 	pub := strings.Index(sqlText, "drop table if exists publications")
 	repo := strings.Index(sqlText, "drop table if exists repositories")
@@ -134,7 +141,7 @@ func TestMigrationDropsGitHubTables(t *testing.T) {
 	}
 
 	st = openAt(t, path)
-	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[2] != 3 || versions[3] != 4 {
+	if versions := migrationVersions(t, st.db); len(versions) != 5 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
 		t.Fatalf("second open versions = %v", versions)
 	}
 	var count int
@@ -204,7 +211,7 @@ func TestOpenDoesNotReadMigrationsFromWorkingDirectory(t *testing.T) {
 		t.Fatal("Open left GitHub tables in place")
 	}
 	requireTables(t, st.db, "workspaces", "capabilities", "changesets", "changeset_files")
-	if versions := migrationVersions(t, st.db); len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+	if versions := migrationVersions(t, st.db); len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
 		t.Fatalf("versions = %v", versions)
 	}
 }

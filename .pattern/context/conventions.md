@@ -1,6 +1,6 @@
 ---
 title: Conventions
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Conventions
@@ -16,6 +16,7 @@ updated: 2026-12-16
 | `internal/policy` | path clean, mandatory deny, gitignore |
 | `internal/workspace` | local Git working tree reads and `rev-parse` / `status` |
 | `internal/changeset` | stage, validate, diff, apply |
+| `internal/proposal` | transport-independent sealed proposals |
 | `internal/filter`, `internal/secretscan`, `internal/session`, `internal/tunnel` | adapted gh-relay behavior. No `internal/github` |
 | `web` | `//go:embed` templates and static files |
 | `tests/integration` | HTTP tests through `httptest.NewServer` |

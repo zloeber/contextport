@@ -8,7 +8,7 @@ ContextPort is one Go binary with SQLite and a local Git working tree. GitHub is
 - `internal/config`: validated runtime configuration. No GitHub token.
 - `internal/app`: lifecycle, SQLite open, workspace registration, both listeners, graceful shutdown.
 - `internal/store`: workspaces, hashed capabilities, change sets, audit events.
-- `internal/policy`, `internal/workspace`, `internal/changeset`: path policy, local reads, and full-file apply.
+- `internal/policy`, `internal/workspace`, `internal/changeset`, `internal/proposal`: path policy, local reads, full-file apply, and sealed multi-file proposals.
 - `internal/filter` and `internal/secretscan`: adapted from gh-relay.
 - `internal/server`: operator dashboard, guest HTML, bearer `/api/v1`, health endpoints, guest listener.
 - `internal/tunnel`: optional `cloudflared` quick and named tunnels.
